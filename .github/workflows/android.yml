@@ -33,7 +33,9 @@ jobs:
       - uses: actions/checkout@v7
       - env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ inputs.release }}' }
         run: gh release download "$TAG" -p '*.apk' -O signed.apk && "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs signed.apk && "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c 4 signed.apk
-      - run: bash android/emulator.sh signed.apk
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release download -p '*.apk' -O now.apk # the version people have now
+      - run: bash android/emulator.sh now.apk && "$ANDROID_HOME/platform-tools/adb" install -r signed.apk # must install over it, so their jobs are kept
       - run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"; mkdir -p shots; adb shell am start -W -n io.github.mlhaynes81.surveymarkup/.Main; sleep 12; adb exec-out screencap -p > shots/signed.png
           adb shell pidof io.github.mlhaynes81.surveymarkup; adb logcat -d | grep -E "FATAL EXCEPTION" && exit 1 || echo "Opened with no crash"
