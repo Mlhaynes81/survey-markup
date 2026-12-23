@@ -191,7 +191,9 @@ export async function readZip(file) {
 }
 
 // ---------- handing the file over ----------
-const inClaude = () => !!window.claude?.use;
+export const CLAUDE_PAGE = 'https://claude.ai/artifact/4jY1CskpuUqfM5Eb9AmVsD'; // private to its owner until they share it. Phones with the Claude app open it there
+export const inClaude = () => !!window.claude?.use;
+export const copyLink = async () => { try { await navigator.clipboard.writeText(CLAUDE_PAGE); return 'Link copied. Paste it in Chrome or Safari.'; } catch { return 'Open this in Chrome or Safari: ' + CLAUDE_PAGE; } };
 export const canShare = f => { try { return !inClaude() && !!navigator.canShare?.({ files: [new File([f.blob], f.name, { type: f.blob.type })] }); } catch { return false; } };
 export async function saveFile(f) {
   if (inClaude()) {

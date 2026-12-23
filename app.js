@@ -2,8 +2,9 @@ import * as store from './store.js';
 import { openPdf, sheetOf, drawSheet, sheetScale, PlanView } from './plan.js';
 import { LAYERS, SPOTS, FIELDS, layerOf, typeOf, iconSvg, drawMark, drawLabel, markDistance } from './layers.js';
 import { Cam, Aim, SHOTS, ORDER, TILT, TURN, onScreen, wrap, screenAngle, shrink, uprightTurn, sharpness, BLURRY, lensOf } from './camera.js';
-import { buildPdf, buildZip, readZip, saveFile, canShare } from './export.js';
+import { buildPdf, buildZip, readZip, saveFile, canShare, inClaude, copyLink, CLAUDE_PAGE } from './export.js';
 import { finder } from './finder.js';
+import { reader } from './find.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -41,6 +42,7 @@ $('openZip').onchange = async e => { // a job saved from another phone or from t
     const { data, plan, photos } = await readZip(f), id = uid(), now = Date.now(); delete data.about;
     await store.putFile(id + '/plan', plan); for (const [pid, p] of photos) { await store.putFile(`${id}/p/${pid}`, p.blob); await store.putFile(`${id}/t/${pid}`, (await shrink(p.blob, 420, p.turn90 || 0, .75)).blob); }
     await store.putJob({ marks: [], spots: [], next: 1, ...data, id, hidden: [], created: data.created || now, updated: now }); store.keepStorage(); notice(''); await openJob(id);
+    if (inClaude() && S.job?.id === id && !S.job.readOk && F.unread()) F.acts.fFindAll(); // straight on to reading: it asks for the room first, then for a yes
   } catch (err) { console.error(err); notice(full(err) || err.say || 'That file is not a job saved from this app.'); }
 };
 
@@ -326,7 +328,7 @@ async function lookAt(spot, k) {
 }
 
 // ---------- finding items in photos ----------
-const F = finder({ S, view, esc, many, uid, refresh, changed, remember, save, toast, dialog, closeDialog, reveal: (p, pad) => reveal(p, pad), makeZip: () => make('zip') });
+const F = finder({ S, view, esc, many, uid, refresh, changed, remember, save, toast, dialog, closeDialog, reveal: (p, pad) => reveal(p, pad), toClaude });
 
 // ---------- camera ----------
 const cam = new Cam($('video')), aim = new Aim();
@@ -433,10 +435,10 @@ const opts = { legend: true, photos: false };
 function exportSheet() {
   if (S.draft) finish(); const n = photosIn(S.job), tick = (id, label, on) => `<li><label><b>${label}</b><input type="checkbox" role="switch" id="x-${id}" data-opt="${id}" ${on ? 'checked' : ''}></label></li>`;
   dialog(`<div class="row"><h2 class="grow">Export</h2><button class="quiet" data-do="close">Close</button></div>${switches()}<ul class="switches">${tick('legend', 'Legend page', opts.legend)}${n ? tick('photos', `Photo pages (${n})`, opts.photos) : ''}</ul>
-    <button class="big" data-do="pdf">Make the PDF</button><button class="quiet" data-do="zip">${n ? 'Get full-size photos and data (ZIP)' : 'Get the plan and data (ZIP)'}</button>
+    <button class="big" data-do="pdf">Make the PDF</button>${inClaude() ? '' : '<button class="quiet" data-do="claude">Export to Claude</button>'}<button class="quiet" data-do="zip">${n ? 'Get full-size photos and data (ZIP)' : 'Get the plan and data (ZIP)'}</button>
     <p class="fine">If this sheet carries someone's stamp or signature, get their OK before you share the export.</p>`, {
     close: closeDialog, change: e => { const o = e.target.dataset.opt; if (o) opts[o] = e.target.checked; },
-    pdf: () => make('pdf'), zip: () => make('zip'),
+    pdf: () => make('pdf'), zip: () => make('zip'), claude: toClaude,
   });
 }
 async function make(kind) {
@@ -444,8 +446,9 @@ async function make(kind) {
   try {
     const say = t => { const p = $('stepText'); if (p) p.textContent = t; }, get = k => store.getFile(`${job.id}/${k}`);
     const file = kind === 'pdf' ? await buildPdf(job, { get, say, unit: unit(), legend: opts.legend, photos: opts.photos, picture: async () => { const c = await drawSheet(await sheetPage(), sheetScale(job.sheet)); return c.done; } }) : await buildZip(job, { get, say });
-    const mb = file.blob.size / 1e6;
-    dialog(`<h2>Ready</h2><p>${esc(file.name)}<br><span class="fine">${mb < .1 ? '0.1' : mb.toFixed(1)} MB${file.warn ? '. ' + esc(file.warn) : ''}</span></p><div class="row"><button class="big" data-do="save">Save</button>${canShare(file) ? '<button class="quiet grow" data-do="share">Share</button>' : ''}<button class="quiet grow" data-do="back">Back</button></div><p id="saved" class="fine" role="status"></p>`, {
+    const mb = file.blob.size / 1e6, about = `<p>${esc(file.name)}<br><span class="fine">${mb < .1 ? '0.1' : mb.toFixed(1)} MB${file.warn ? '. ' + esc(file.warn) : ''}</span></p>`;
+    if (kind === 'claude') return handOver(file, about);
+    dialog(`<h2>Ready</h2>${about}<div class="row"><button class="big" data-do="save">Save</button>${canShare(file) ? '<button class="quiet grow" data-do="share">Share</button>' : ''}<button class="quiet grow" data-do="back">Back</button></div><p id="saved" class="fine" role="status"></p>`, {
       back: () => exportSheet(),
       save: async () => { try { await saveFile(file); const p = $('saved'); if (p) p.textContent = 'Saved.'; } catch (e) { const p = $('saved'); if (p) p.textContent = e.say || 'It was not saved. Try again.'; } },
       share: async () => { try { await navigator.share({ files: [new File([file.blob], file.name, { type: file.blob.type })] }); } catch (e) { if (e.name !== 'AbortError') { const p = $('saved'); if (p) p.textContent = 'Sharing did not work here. Use Save.'; } } },
@@ -453,7 +456,30 @@ async function make(kind) {
   } catch (e) { console.error(e); dialog(`<h2>That did not work</h2><p>${esc(e.message || 'The file could not be made.')}</p><div class="row"><button class="quiet grow" data-do="back">Back</button></div>`, { back: () => exportSheet() }); }
 }
 
+// The phone copy cannot reach Claude, and no web page can put a file into another one. So: save the job, open the Claude page, pick the file there.
+function toClaude() {
+  if (S.job.spots.some(s => Object.keys(s.shots).length)) return make('claude');
+  dialog(`<h2>Take photos first</h2><p>Claude marks up the plan from the 3 photos at each spot, and this job has none yet.</p><div class="row"><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog });
+}
+function handOver(file, about) {
+  const tell = t => { const p = $('saved'); if (p) p.textContent = t; };
+  const done = () => { $('hSave').className = 'quiet'; $('hSave').textContent = 'Save it again'; $('hOpen').className = 'btn big'; };
+  dialog(`<h2>Export to Claude</h2>${about}<ol class="steps"><li>Save the job file on this phone.</li><li>Open Claude and tap <b>Open a job from your phone</b>.</li><li>Pick the file. Claude reads the photos, and you check each thing it found.</li></ol>
+    <div class="row"><button class="big" id="hSave" data-do="save">Save the job file</button><a class="btn quiet" id="hOpen" href="${CLAUDE_PAGE}" target="_blank" rel="noopener">Open Claude</a></div>
+    <p id="saved" class="fine" role="status">${navigator.onLine ? '' : 'No signal right now. Save the file, then open Claude when you have one.'}</p>
+    <div class="row">${canShare(file) ? '<button class="quiet grow" data-do="share">Save another way</button>' : ''}<button class="quiet grow" data-do="copy">Copy the link</button><button class="quiet grow" data-do="back">Back</button></div>`, {
+    back: () => exportSheet(), copy: async () => tell(await copyLink()),
+    save: async () => { try { await saveFile(file); tell(`Look for it in your downloads.${navigator.onLine ? '' : ' Open Claude when you have a signal.'}`); done(); } catch (e) { console.error(e); tell('It was not saved. Try again.'); } },
+    share: async () => { try { await navigator.share({ files: [new File([file.blob], file.name, { type: file.blob.type })] }); done(); } catch (e) { if (e.name !== 'AbortError') tell('That did not work here. Use Save the job file.'); } },
+  });
+}
+
 // ---------- start ----------
+if (inClaude()) { // on the Claude page, most people arrive with a job from the phone app
+  const [fresh, saved] = ['pick', 'openZip'].map(id => document.querySelector(`label[for=${id}]`)); saved.className = 'big'; saved.textContent = 'Open a job from your phone'; fresh.className = 'plain'; fresh.before(saved);
+  $('intro').textContent = 'Open a job from the phone app. Claude finds what\'s overhead in the photos, and the app places it on the plan.';
+  reader().then(ai => { if (ai) return; notice('Claude can\'t read photos in this view. Open this page in Chrome or Safari instead. '); const b = document.createElement('button'); b.className = 'quiet'; b.textContent = 'Copy the link'; b.onclick = async () => { b.replaceWith(await copyLink()); }; $('notice').append(b); });
+}
 (async () => {
   const last = recall.get('open');
   if (last?.job && await store.getJob(last.job)) { await openJob(last.job); const s = S.job?.spots.find(s => s.id === last.spot); if (s) { S.spot = s; refresh(); reveal(s); if (Date.now() - recall.get('asking') < 120000) toast('If you just allowed the camera, tap "Take 3 photos" again.', 6000); } recall.set('asking', null); }

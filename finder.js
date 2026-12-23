@@ -4,8 +4,8 @@ import { LAYERS, layerOf, typeOf, drawMark } from './layers.js';
 import { SHOTS, ORDER, lensOf } from './camera.js';
 import { reader, firstLook, secondLook, trouble, upright } from './find.js';
 import { suggest, lacks, parseFeet, showFeet, roomOf, heightAt, columnsOf } from './suggest.js';
+import { inClaude, copyLink } from './export.js';
 
-const CLAUDE_PAGE = 'https://claude.ai/artifact/4jY1CskpuUqfM5Eb9AmVsD'; // private to its owner
 const PINK = '#c9106f';
 
 export function finder(A) { // A: what this file needs from app.js
@@ -66,9 +66,9 @@ export function finder(A) { // A: what this file needs from app.js
     if (stop.signal.aborted) return; reading = null; if (S.job !== job) return; stale = true; A.save(); const n = waiting().length; if (problem) A.toast(problem, 8000); else A.toast(n ? `Found ${many(n, 'thing')} to check.` : 'Nothing new was found in these photos.', 5000);
     if (n && !problem) check(); else A.refresh();
   }
-  function elsewhere() {
-    A.dialog(`<h2>Reading photos needs your Claude page</h2><p>This copy of the app works with no signal, so it can't reach Claude. Move the job over:</p><ol class="steps"><li>Save this job as a file.</li><li>Open your Claude page in Chrome or Safari, on this phone or a computer.</li><li>There, tap <b>Open a saved job</b> and pick the file.</li></ol>
-      <div class="row"><button class="big" data-do="zip">Save this job</button></div><div class="row"><a class="quiet btn grow" href="${CLAUDE_PAGE}" target="_blank" rel="noopener">Open the Claude page</a><button class="quiet" data-do="no">Close</button></div>`, { no: A.closeDialog, zip: () => A.makeZip() });
+  function elsewhere() { // this copy cannot ask Claude
+    if (!inClaude()) return A.toClaude();
+    A.dialog(`<h2>Claude can't read photos in this view</h2><p>Open this page in Chrome or Safari instead, then open the same job file there.</p><div class="row"><button class="big" data-do="copy">Copy the link</button><button class="quiet" data-do="no">Close</button></div><p id="saved" class="fine" role="status"></p>`, { no: A.closeDialog, copy: async () => { const t = await copyLink(), p = document.getElementById('saved'); if (p) p.textContent = t; } });
   }
 
   // ---------- 3. the person checks each find ----------
@@ -112,7 +112,7 @@ export function finder(A) { // A: what this file needs from app.js
   };
 
   return {
-    acts, begin, find, get busy() { return !!setup || !!reading || !!S.checking; }, get setup() { return setup; }, fresh() { stale = true; }, reset() { stale = true; moved = new Map(); setup = null; now = null; S.checking = false; if (reading) { reading.stop.abort(); reading = null; } pics.forEach(p => p.close?.()); pics.clear(); },
+    acts, begin, find, unread: () => S.job.spots.some(s => unread(s).length), get busy() { return !!setup || !!reading || !!S.checking; }, get setup() { return setup; }, fresh() { stale = true; }, reset() { stale = true; moved = new Map(); setup = null; now = null; S.checking = false; if (reading) { reading.stop.abort(); reading = null; } pics.forEach(p => p.close?.()); pics.clear(); },
     panel() { // takes over the bottom panel while something is going on
       if (reading) return `<p class="lead">Claude is reading the photos</p><p role="status">${esc(reading.text)}</p><progress></progress><div class="row"><button class="quiet grow" data-do="fStop">Stop</button></div>`;
       if (setup) return steps[setup.step](); if (S.checking) return checkPanel(); return null;
