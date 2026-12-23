@@ -25,6 +25,19 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: test, path: 'shots/*', retention-days: 7 }
+  chrome: # the browser version on Android: can a saved job be picked?
+    if: inputs.release == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - run: mkdir -p /tmp/www/after /tmp/www/before && cp *.js *.css *.html *.png *.webmanifest /tmp/www/after/ && git archive android-2026-12-23.8 | tar -x -C /tmp/www/before && (cd /tmp/www && nohup python3 -m http.server 4173 >/dev/null 2>&1 &)
+      - run: bash android/emulator.sh
+      - run: export PATH="$ANDROID_HOME/platform-tools:$PATH" && node android/chrome.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: chrome, path: 'shots/*', retention-days: 7 }
   signed:
     if: inputs.release != ''
     runs-on: ubuntu-24.04

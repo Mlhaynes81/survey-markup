@@ -43,7 +43,9 @@ $('openZip').onchange = async e => { // a job saved from another phone or from t
     await store.putFile(id + '/plan', plan); for (const [pid, p] of photos) { await store.putFile(`${id}/p/${pid}`, p.blob); await store.putFile(`${id}/t/${pid}`, (await shrink(p.blob, 420, p.turn90 || 0, .75)).blob); }
     await store.putJob({ marks: [], spots: [], next: 1, ...data, id, hidden: [], created: data.created || now, updated: now }); store.keepStorage(); notice(''); await openJob(id);
     if (inClaude() && S.job?.id === id && !S.job.readOk && F.unread()) F.acts.fFindAll(); // straight on to reading: it asks for the room first, then for a yes
-  } catch (err) { console.error(err); notice(full(err) || err.say || 'That file is not a job saved from this app.'); }
+  } catch (err) { // any file can be picked, because some phones hide ZIP files when a page asks for them by type
+    console.error(err); notice(''); dialog(`<h2>That job did not open</h2><p><b>${esc(f.name)}</b><br>${esc(full(err) || err.say || 'The file could not be read. ' + (err.message || ''))}</p><p>Look in Downloads for the file whose name ends in <b>Survey Photos.zip</b>.</p><div class="row"><button class="big" data-do="again">Pick another file</button><button class="quiet" data-do="no">Close</button></div>`, { no: closeDialog, again: () => { closeDialog(); $('openZip').click(); } });
+  }
 };
 
 async function startJob(file) {
@@ -470,7 +472,7 @@ function handOver(file, about) {
     <p id="saved" class="fine" role="status">${navigator.onLine ? '' : 'No signal right now. Save the file, then open Claude when you have one.'}</p>
     <div class="row">${canShare(file) ? '<button class="quiet grow" data-do="share">Share the file</button>' : ''}<button class="quiet grow" data-do="copy">${phone ? 'Open in Chrome' : 'Copy the link'}</button><button class="quiet grow" data-do="back">Back</button></div>`, {
     back: () => exportSheet(), copy: async () => { if (phone) phone.open(CLAUDE_PAGE, 'com.android.chrome'); else tell(await copyLink()); },
-    save: async () => { try { await saveFile(file); tell(`Look for it in your downloads.${navigator.onLine ? '' : ' Open Claude when you have a signal.'}`); done(); } catch (e) { console.error(e); tell('It was not saved. Try again.'); } },
+    save: async () => { try { await saveFile(file); tell(`Saved in Downloads as "${file.name}".${navigator.onLine ? '' : ' Open Claude when you have a signal.'}`); done(); } catch (e) { console.error(e); tell('It was not saved. Try again.'); } },
     share: async () => { try { await shareFile(file); done(); } catch (e) { if (e.name !== 'AbortError') tell('That did not work here. Use Save the job file.'); } },
   });
 }
@@ -481,7 +483,7 @@ window.goBack = () => { // the Android app's Back button. False: nothing left to
 };
 if (inClaude()) { // on the Claude page, most people arrive with a job from the phone app
   const [fresh, saved] = ['pick', 'openZip'].map(id => document.querySelector(`label[for=${id}]`)); saved.className = 'big'; saved.textContent = 'Open a job from your phone'; fresh.className = 'plain'; fresh.before(saved);
-  $('intro').textContent = 'Open a job from the phone app. Claude finds what\'s overhead in the photos, and the app places it on the plan.';
+  $('intro').textContent = 'Open a job from the phone app. Look in Downloads for the file ending in "Survey Photos.zip".';
   reader().then(ai => { if (ai) return; notice('Claude can\'t read photos in this view. Open this page in Chrome or Safari instead. '); const b = document.createElement('button'); b.className = 'quiet'; b.textContent = 'Copy the link'; b.onclick = async () => { b.replaceWith(await copyLink()); }; $('notice').append(b); });
 }
 (async () => {
