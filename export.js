@@ -88,11 +88,11 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
     const r = 8.5 * unit, reach = 27 * unit, col = rgbOf(SPOTS.color).map(num).join(' '), at = (deg, d) => `${num(d * Math.sin(deg * Math.PI / 180))} ${num(d * Math.cos(deg * Math.PI / 180))}`, no = String(s.n), z = r * (no.length > 2 ? .9 : 1.2);
     let o = `q /G0 gs ${col} rg `; for (const k of ORDER) if (s.shots[k]) { const c = s.dir + (s.shots[k].turn ?? SHOTS[k].turn); o += `0 0 m ${[-20, -10, 0, 10, 20].map(i => at(c + i, reach) + ' l').join(' ')} h f `; }
     o += `Q q ${col} RG ${num(1.4 * unit)} w 0 0 m ${at(s.dir, reach)} l S ${num(1.8 * unit)} w 1 1 1 rg ${circle(0, 0, r)} b BT /F1 ${num(z)} Tf ${col} rg ${num(-bold.widthOfTextAtSize(no, z) / 2)} ${num(-z * .36)} Td ${bold.encodeText(no)} Tj ET Q`;
-    upright(SPOTS, 'Stamp', s.x, s.y, [-reach - 1, -reach - 1, reach + 1, reach + 1], o, { subject: `Photo spot ${s.n}`, text: `${many(Object.keys(s.shots).length, 'photo')}, facing ${s.dir} degrees clockwise from the top of the sheet`, C: rgbOf(SPOTS.color), Name: 'SMspot', res: { ...fonts, ExtGState: { G0: { ca: .4 } } } });
+    upright(SPOTS, 'Stamp', s.x, s.y, [-reach - 1, -reach - 1, reach + 1, reach + 1], o, { subject: `Photo spot ${s.n}`, text: `${many(Object.keys(s.shots).length, 'photo')}${s.extra?.length ? ` and ${s.extra.length} extra` : ''}, facing ${s.dir} degrees clockwise from the top of the sheet`, C: rgbOf(SPOTS.color), Name: 'SMspot', res: { ...fonts, ExtGState: { G0: { ca: .4 } } } });
   }
 
   if (legend && used.length) legendPages();
-  if (photos) for (const s of spots.filter(s => Object.keys(s.shots).length)) { say(`Adding photos from spot ${s.n}…`); await photoPage(s); }
+  if (photos) for (const s of spots) { const more = s.extra || []; say(`Adding photos from spot ${s.n}…`); if (Object.keys(s.shots).length) await photoPage(s); for (let i = 0; i < more.length; i += 6) await extraPage(s, more.slice(i, i + 6), i); }
   say('Saving…');
   return { name: `${safeName(job.name)} Survey Markup.pdf`, blob: new Blob([await doc.save({ useObjectStreams: false })], { type: 'application/pdf' }), warn };
 
@@ -128,6 +128,14 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
       x += w + 12;
     }
   }
+  async function extraPage(s, list, from) { // six to a page
+    const p = doc.addPage([1224, 792]), ink = rgb(.08, .1, .11), soft = rgb(.36, .4, .43); p.drawText(`Spot ${s.n}, extra photos`, { x: 36, y: 742, size: 26, font: bold, color: ink }); p.drawText(plain.clean(job.name).slice(0, 110), { x: 36, y: 722, size: 12, font: plain, color: soft });
+    for (const [n, shot] of list.entries()) {
+      const x = 36 + n % 3 * 388, top = 702 - Math.floor(n / 3) * 334, blob = await get('p/' + shot.id); if (!blob) { p.drawText('No photo', { x, y: top - 20, size: 12, font: plain, color: soft }); continue; }
+      const small = await shrink(blob, 1400, shot.turn90), im = await doc.embedJpg(await small.blob.arrayBuffer()), f = Math.min(376 / im.width, 300 / im.height); p.drawImage(im, { x, y: top - im.height * f, width: im.width * f, height: im.height * f });
+      p.drawText(plain.clean(`Extra ${from + n + 1}, ${new Date(shot.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`), { x, y: top - im.height * f - 14, size: 10, font: plain, color: soft });
+    }
+  }
   // Keep one sheet of a set, its drawing layers included, and drop everything only the other sheets used
   function keepSheet(d, index) {
     for (let i = d.getPageCount() - 1; i >= 0; i--) if (i !== index) d.removePage(i);
@@ -158,10 +166,10 @@ export async function zip(files) { // [{name, blob, at}] stored as they are: pho
 export async function buildZip(job, { get, say }) {
   const files = [{ name: safeName(job.file.replace(/\.pdf$/i, '')) + '.pdf', blob: await get('plan') }], rows = [['File', 'Spot', 'Photo', 'Inches from left', 'Inches from top', 'Facing (degrees clockwise from top of sheet)', 'Turned from straight (degrees, right is positive)', 'Tilted up (degrees)', 'Taken']];
   let lost = 0; const data = structuredClone(job); delete data.hidden; delete data.last;
-  for (const s of data.spots) for (const k of ORDER) {
-    const shot = s.shots[k]; if (!shot) continue; say(`Adding photos from spot ${s.n}…`); const blob = await get('p/' + shot.id); if (!blob) { lost++; continue; }
-    shot.file = `Photos/Spot ${String(s.n).padStart(2, '0')} ${SHOTS[k].file}.${/png/.test(blob.type) ? 'png' : /hei[cf]/.test(blob.type) ? 'heic' : 'jpg'}`; files.push({ name: shot.file, blob, at: shot.at });
-    rows.push([shot.file, s.n, SHOTS[k].name, (s.x / 72).toFixed(2), (s.y / 72).toFixed(2), s.dir, shot.turn ?? '', shot.tilt ?? '', new Date(shot.at).toLocaleString()]);
+  for (const s of data.spots) for (const [shot, fileAs, label] of [...ORDER.filter(k => s.shots[k]).map(k => [s.shots[k], SHOTS[k].file, SHOTS[k].name]), ...(s.extra || []).map((p, i) => [p, `Extra ${String(i + 1).padStart(2, '0')}`, `Extra ${i + 1}`])]) {
+    say(`Adding photos from spot ${s.n}…`); const blob = await get('p/' + shot.id); if (!blob) { lost++; continue; }
+    shot.file = `Photos/Spot ${String(s.n).padStart(2, '0')} ${fileAs}.${/png/.test(blob.type) ? 'png' : /hei[cf]/.test(blob.type) ? 'heic' : 'jpg'}`; files.push({ name: shot.file, blob, at: shot.at });
+    rows.push([shot.file, s.n, label, (s.x / 72).toFixed(2), (s.y / 72).toFixed(2), s.dir, shot.turn ?? '', shot.tilt ?? '', new Date(shot.at).toLocaleString()]);
   }
   data.about = 'Positions are in points (72 per inch) from the top left of the sheet as viewed. dir is degrees clockwise from the top of the sheet.';
   const cell = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; };
@@ -178,6 +186,7 @@ export async function readZip(file) {
   const info = await take('Survey data.json', 'application/json'); if (!info) throw bad('That ZIP is not a job saved from this app.'); const data = JSON.parse(await info.text()); if (!data?.sheet || !Array.isArray(data.spots)) throw bad('That saved job is not complete.');
   const plan = await take([...all.keys()].find(k => /\.pdf$/i.test(k)) || '', 'application/pdf'); if (!plan) throw bad('The plan is missing from that saved job.');
   const photos = new Map(); for (const s of data.spots) for (const k of Object.keys(s.shots || {})) { const p = s.shots[k], b = p.file && await take(p.file, p.type || 'image/jpeg'); if (b) { photos.set(p.id, { blob: b, turn90: p.turn90 }); delete p.file; } else delete s.shots[k]; }
+  for (const s of data.spots) if (s.extra) { const kept = []; for (const p of s.extra) { const b = p.file && await take(p.file, p.type || 'image/jpeg'); if (b) { photos.set(p.id, { blob: b, turn90: p.turn90 }); delete p.file; kept.push(p); } } s.extra = kept; }
   return { data, plan, photos };
 }
 

@@ -19,7 +19,7 @@ let toastTimer;
 function toast(text, ms = 3200) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms); }
 
 // ---------- jobs ----------
-const photosIn = j => j.spots.reduce((n, s) => n + Object.keys(s.shots).length, 0);
+const photosAt = s => Object.keys(s.shots).length + (s.extra?.length || 0), photosIn = j => j.spots.reduce((n, s) => n + photosAt(s), 0);
 const urls = new Map(); // small pictures already loaded
 const forget = () => { urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); };
 
@@ -73,7 +73,7 @@ async function openJob(id, page) {
   $('jobName').textContent = job.name; show('plan'); refresh();
   const busy = t => { $('busy').textContent = t; $('busy').hidden = !t; };
   try {
-    view.levels = []; busy('Drawing the plan…');
+    view.levels = []; view.sharp = null; view.paintNow(); busy('Drawing the plan…');
     const saved = await store.getFile(id + '/sheet');
     if (saved) view.setSheet(await createImageBitmap(saved), job.sheet);
     else {
@@ -82,10 +82,13 @@ async function openJob(id, page) {
     }
     busy(''); const look = recall.get('look'); if (look?.job === id && view.cw) view.place(look);
   } catch (e) { console.error(e); busy(e.message || 'The plan could not be drawn.'); }
-  const wanted = new Set(job.spots.flatMap(s => Object.values(s.shots).map(p => p.id))); // photos from deleted spots or retakes, past the point of undo
+  const wanted = new Set(job.spots.flatMap(s => [...Object.values(s.shots), ...(s.extra || [])].map(p => p.id))); // photos from deleted spots or retakes, past the point of undo
   for (const k of await store.fileKeys(id)) if (/\/[pt]\//.test(k) && !wanted.has(k.split('/').pop())) store.deleteFile(k).catch(() => {});
 }
-async function sheetPage() { return S.page ??= await (await openPdf(await store.getFile(S.job.id + '/plan'))).getPage(S.job.pageIndex + 1); }
+async function sheetPage() {
+  if (S.page) return S.page; const plan = await store.getFile(S.job.id + '/plan'); if (!plan) throw new Error('The plan for this job is missing from this device.');
+  return S.page = await (await openPdf(plan)).getPage(S.job.pageIndex + 1);
+}
 
 function jobMenu(id) {
   store.getJob(id).then(job => {
@@ -194,7 +197,7 @@ function tapSpot(x, y, sx, sy) {
   if (hit && hit[0] < 24) S.spot = hit[1];
   else {
     remember();
-    if (S.spot && !Object.keys(S.spot.shots).length) Object.assign(S.spot, { x, y }); // still choosing the place
+    if (S.spot && !photosAt(S.spot)) Object.assign(S.spot, { x, y }); // still choosing the place
     else { S.spot = { id: uid(), n: S.job.next++, x, y, dir: S.job.spots.at(-1)?.dir ?? 0, shots: {}, at: Date.now() }; S.job.spots.push(S.spot); }
     save();
   }
@@ -245,7 +248,9 @@ function photoPanel() {
   return `<div class="row"><b class="lead grow">Spot ${s.n}${left ? '' : ' is done'}</b><button data-do="spotDelete" class="danger">Delete</button><button data-do="spotDone" class="quiet">Close</button></div>
     <p>${left === 3 ? "Drag the arrow to point the way you're facing. Drag the number to fine-tune the place." : left ? `${many(left, 'photo')} still to take.` : 'Tap the plan for the next spot.'}</p>
     ${have.length ? `<div class="three">${['L', 'C', 'R'].map(k => `<button data-do="${s.shots[k] ? 'look' : 'one'}" data-arg="${k}">${s.shots[k] ? `<img data-thumb="${esc(s.shots[k].id)}" alt="${SHOTS[k].name} photo">` : wedge(SHOTS[k].turn)}${SHOTS[k].name}</button>`).join('')}</div>` : ''}
-    ${left ? `<div class="row"><button class="big" data-do="shoot">${left === 3 ? 'Take 3 photos' : left === 1 ? 'Take the last photo' : 'Take the other 2 photos'}</button></div>` : ''}${F.spotPart(s)}`;
+    ${left ? `<div class="row"><button class="big" data-do="shoot">${left === 3 ? 'Take 3 photos' : left === 1 ? 'Take the last photo' : 'Take the other 2 photos'}</button></div>` : ''}${F.spotPart(s)}
+    ${s.extra?.length ? `<div class="strip" role="group" aria-label="Extra photos">${left ? '' : '<button data-do="more" class="add">Add more</button>'}${s.extra.map((p, i) => `<button data-do="look" data-arg="x${i}"><img data-thumb="${esc(p.id)}" alt="Extra photo ${i + 1}"></button>`).join('')}</div><p class="fine">Extra photos are kept here for reference. Finding items uses only the 3 guided ones.</p>` : ''}
+    ${left || s.extra?.length ? '' : '<div class="row"><button class="quiet grow" data-do="more">Add more photos</button></div>'}`;
 }
 async function thumbs() {
   for (const img of $('panel').querySelectorAll('[data-thumb]')) { const id = img.dataset.thumb; if (!urls.has(id)) { const b = await store.getFile(`${S.job.id}/t/${id}`); if (b) urls.set(id, URL.createObjectURL(b)); } if (urls.has(id)) img.src = urls.get(id); }
@@ -275,10 +280,11 @@ function markPanel() {
 const acts = {
   spotDone() { S.spot = null; refresh(); },
   spotDelete() {
-    const s = S.spot, n = Object.keys(s.shots).length, go = () => { remember(); S.job.spots = S.job.spots.filter(x => x !== s); S.spot = null; changed(); toast(`Spot ${s.n} deleted. Undo brings it back.`); };
+    const s = S.spot, n = photosAt(s), go = () => { remember(); S.job.spots = S.job.spots.filter(x => x !== s); S.spot = null; changed(); toast(`Spot ${s.n} deleted. Undo brings it back.`); };
     n ? dialog(`<h2>Delete spot ${s.n}?</h2><p>Its ${many(n, 'photo')} will be deleted too.</p><div class="row"><button class="quiet grow" data-do="no">Keep it</button><button class="quiet danger grow" data-do="yes">Delete</button></div>`, { no: closeDialog, yes: () => { closeDialog(); go(); } }) : go();
   },
-  shoot() { openCamera(S.spot, ORDER.filter(k => !S.spot.shots[k])); },
+  shoot() { openCamera(S.spot, ORDER.filter(k => !S.spot.shots[k]), true); },
+  more() { openCamera(S.spot, [], true); },
   one(k) { openCamera(S.spot, [k]); },
   look(k) { lookAt(S.spot, k); },
   layer(id) { S.layer = id; S.tool = null; S.mark = null; if (off(id)) { S.job.hidden = S.job.hidden.filter(h => h !== id); save(); toast(`${layerOf(id).name} layer is on again.`); } refresh(); },
@@ -312,10 +318,10 @@ $('sheet').onclick = e => { if (e.target === $('sheet')) return closeDialog(); c
 $('sheet').onchange = e => { if (!flip(e)) doing.change?.(e); };
 
 async function lookAt(spot, k) {
-  const shot = spot.shots[k], blob = await store.getFile(`${S.job.id}/p/${shot.id}`); if (!blob) return toast('That photo is missing from this device.');
+  const n = k[0] === 'x' ? +k.slice(1) : -1, shot = n < 0 ? spot.shots[k] : spot.extra?.[n]; if (!shot) return; const name = n < 0 ? SHOTS[k].name.toLowerCase() : `extra photo ${n + 1}`, blob = await store.getFile(`${S.job.id}/p/${shot.id}`); if (!blob) return toast('That photo is missing from this device.');
   const pic = shot.turn90 ? (await shrink(blob, 4000, shot.turn90, .9)).blob : blob, url = URL.createObjectURL(pic);
-  const facts = [new Date(shot.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), shot.tilt != null && `tilted ${Math.round(shot.tilt)}° up`, k !== 'C' && shot.turn != null && `turned ${Math.abs(Math.round(shot.turn))}° ${shot.turn < 0 ? 'left' : 'right'}`, `${shot.w} × ${shot.h}`].filter(Boolean).join(', ');
-  dialog(`<img src="${url}" alt="Spot ${spot.n}, ${SHOTS[k].name}"><p><b>Spot ${spot.n}, ${SHOTS[k].name.toLowerCase()}</b><br><span class="fine" style="color:#b9c3c9">${esc(facts)}</span></p><div class="row"><button class="quiet grow" data-do="retake">Retake</button><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog, retake() { closeDialog(); openCamera(spot, [k]); } }, 'photo');
+  const facts = [new Date(shot.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), shot.tilt != null && `tilted ${Math.round(shot.tilt)}° up`, n < 0 && k !== 'C' && shot.turn != null && `turned ${Math.abs(Math.round(shot.turn))}° ${shot.turn < 0 ? 'left' : 'right'}`, `${shot.w} × ${shot.h}`].filter(Boolean).join(', ');
+  dialog(`<img src="${url}" alt="Spot ${spot.n}, ${name}"><p><b>Spot ${spot.n}, ${name}</b><br><span class="fine" style="color:#b9c3c9">${esc(facts)}</span></p><div class="row">${n < 0 ? '<button class="quiet grow" data-do="retake">Retake</button>' : '<button class="quiet danger grow" data-do="drop">Delete</button>'}<button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog, retake() { closeDialog(); openCamera(spot, [k]); }, drop() { closeDialog(); remember(); spot.extra = spot.extra.filter(p => p !== shot); changed(); toast('Photo deleted. Undo brings it back.'); } }, 'photo');
   $('sheet').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
 }
 
@@ -328,8 +334,9 @@ let asker; const permissions = () => asker ??= window.claude?.use ? Promise.reso
 permissions();
 let shoot = null;
 
-async function openCamera(spot, keys) {
-  shoot = { spot, keys, i: 0, zero: null, busy: true }; show('camera'); $('camOff').hidden = $('shutter').disabled = true; $('shutter').hidden = $('camOther').hidden = false;
+// keys: the guided photos to take. then: stay open afterwards for as many extra photos as the person wants
+async function openCamera(spot, keys, then = false) {
+  shoot = { spot, keys, i: 0, zero: null, busy: true, then, extra: !keys.length, had: spot.extra?.length || 0 }; show('camera'); $('camOff').hidden = $('shutter').disabled = true; $('shutter').hidden = $('camOther').hidden = false;
   if (window.CloseWatcher) { shoot.back = new CloseWatcher(); shoot.back.onclose = closeCamera; } // the phone's Back button leaves the camera, not the app
   aim.start(aiming); recall.set('open', { job: S.job.id, spot: spot.id }); step(); saveNow();
   if (permissions()) { recall.set('asking', Date.now()); const p = await Promise.race([permissions(), new Promise(ok => setTimeout(ok, 1500))]); try { await p?.request?.(['camera', 'motion']); } catch {} } // saying yes reloads the page
@@ -345,15 +352,20 @@ function cameraOff(e) {
     : 'The camera is blocked. Allow it for this page in your browser settings, or take each photo with the phone\'s own camera.';
   $('camOff').hidden = false; $('shutter').hidden = $('camOther').hidden = true;
 }
-const needZero = () => shoot.zero == null && shoot.keys[shoot.i] !== 'C' && aim.live && $('camOff').hidden;
+const needZero = () => !shoot.extra && shoot.zero == null && shoot.keys[shoot.i] !== 'C' && aim.live && $('camOff').hidden;
 
 function step() {
-  if (!shoot) return; const k = shoot.keys[shoot.i], n = shoot.spot.n, all = shoot.keys.length === 3;
+  if (!shoot) return; const k = shoot.keys[shoot.i], n = shoot.spot.n, all = shoot.keys.length === 3; $('camClose').textContent = shoot.extra ? 'Done' : 'Close';
+  if (shoot.extra) { const more = (shoot.spot.extra?.length || 0) - shoot.had; $('shotName').textContent = more ? `Spot ${n}: ${many(more, 'extra photo')}` : shoot.keys.length ? `Spot ${n}: guided photos done` : `Spot ${n}: extra photos`; $('camOther').textContent = 'Other camera'; return aiming(); }
   $('shotName').textContent = shoot.blurry ? 'That one looks blurry' : needZero() ? `Spot ${n}: face straight first` : `Spot ${n}: ${SHOTS[k].name}${k === 'C' ? '' : ' 45°'}${all ? ` (${shoot.i + 1} of 3)` : ''}`;
   $('camOther').textContent = shoot.blurry ? 'Keep it' : 'Other camera'; aiming();
 }
 function aiming() {
-  if (!shoot || $('camera').hidden) return; const a = aim.read(), k = shoot.keys[shoot.i], zeroing = needZero();
+  if (!shoot || $('camera').hidden) return;
+  if (shoot.extra) { // no guide: any angle, as many as they want
+    const text = shoot.taking ? 'Hold still…' : shoot.leave ? 'Saving…' : 'Take more of anything here, at any angle, or tap Done.'; if ($('shotHint').textContent !== text) $('shotHint').textContent = text; $('shutter').classList.remove('good'); return ring(null);
+  }
+  const a = aim.read(), k = shoot.keys[shoot.i], zeroing = needZero();
   let text, good = false, target = null;
   if (shoot.taking) text = 'Hold still…';
   else if (shoot.blurry) text = 'Tap the button to take it again.';
@@ -383,7 +395,7 @@ $('shutter').onclick = async () => {
   shoot.blurry = null; shoot.taking = true; $('shutter').disabled = true; step(); const mine = shoot;
   try { const pic = await cam.shoot(); if (shoot === mine) { navigator.vibrate?.(60); $('video').classList.add('flash'); setTimeout(() => $('video').classList.remove('flash'), 320); await keep(pic, a); } }
   catch (e) { console.error(e); toast(full(e) || 'That photo did not come out. Try again, or use the other camera.', 6000); }
-  mine.taking = false; $('shutter').disabled = false; if (shoot === mine) step();
+  mine.taking = false; $('shutter').disabled = false; if (shoot === mine) { if (mine.leave) closeCamera(); else step(); }
 };
 $('camFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f || !shoot) return;
@@ -391,22 +403,26 @@ $('camFile').onchange = async e => {
 };
 const full = e => e?.name === 'QuotaExceededError' && 'This phone is out of space, so the photo was not saved. Export this job, then delete old jobs.';
 $('camOther').onclick = e => { if (shoot?.blurry) { e.preventDefault(); shoot.blurry = null; next(); } };
-$('camClose').onclick = () => closeCamera();
+$('camClose').onclick = () => { if (shoot?.taking) { shoot.leave = true; $('shotHint').textContent = 'Saving…'; } else closeCamera(); }; // let a photo that was just taken finish saving
 
 async function keep(pic, a) {
-  const { spot, keys, i } = shoot, k = keys[i], id = uid(), base = S.job.id;
+  const { spot, keys, i, extra } = shoot, k = keys[i], id = uid(), base = S.job.id;
   let turn90 = uprightTurn(a?.roll); if (turn90 % 180 && (pic.h > pic.w) !== matchMedia('(orientation: portrait)').matches) turn90 = 0; // the phone already turned it
   if (k === 'C' && a) shoot.zero = a.heading;
-  const [small, sharp] = await Promise.all([shrink(pic.blob, 420, turn90, .75), sharpness(pic.blob)]);
+  const [small, sharp] = await Promise.all([shrink(pic.blob, 420, turn90, .75), extra ? null : sharpness(pic.blob)]);
   await store.putFile(`${base}/p/${id}`, pic.blob); await store.putFile(`${base}/t/${id}`, small.blob); // the photo is safe before the job points to it
-  remember(); const round = n => n == null ? undefined : Math.round(n * 10) / 10;
-  spot.shots[k] = { id, w: pic.w, h: pic.h, via: pic.via, type: pic.blob.type || 'image/jpeg', at: Date.now(), turn90, sharp: round(sharp), mm: await lensOf(pic.blob), tilt: round(a?.tilt), roll: round(a?.roll), turn: a && (k === 'C' || shoot.zero != null) ? round(k === 'C' ? 0 : wrap(a.heading - shoot.zero)) : undefined };
+  remember(); const round = n => n == null ? undefined : Math.round(n * 10) / 10, zero = shoot?.zero;
+  const about = { id, w: pic.w, h: pic.h, via: pic.via, type: pic.blob.type || 'image/jpeg', at: Date.now(), turn90, sharp: round(sharp), mm: await lensOf(pic.blob), tilt: round(a?.tilt), roll: round(a?.roll), turn: a && (k === 'C' || zero != null) ? round(k === 'C' ? 0 : wrap(a.heading - zero)) : undefined };
+  if (extra) { // kept for reference at this spot; the blur check runs afterwards so the next photo does not have to wait
+    (spot.extra ??= []).push(about); const n = spot.extra.length; await saveNow(); sharpness(pic.blob).then(v => { if (v != null && v < BLURRY) toast(`Extra photo ${n} looks blurry. You may want another.`, 4500); }).catch(() => {}); return shoot ? step() : refresh();
+  }
+  spot.shots[k] = about;
   if (spot.found) delete spot.found[k]; F.fresh(); await saveNow(); // a new photo has not been read yet
-  if (sharp != null && sharp < BLURRY) { shoot.blurry = true; return step(); }
+  if (!shoot) return refresh(); if (sharp != null && sharp < BLURRY) { shoot.blurry = true; return step(); }
   next();
 }
-function next() { if (++shoot.i < shoot.keys.length) return step(); const n = shoot.spot.n; closeCamera(); toast(`Spot ${n} saved.`); }
-function closeCamera() { shoot?.back?.destroy(); shoot = null; cam.stop(); aim.stop(); show('plan'); recall.set('open', { job: S.job.id }); refresh(); requestAnimationFrame(() => view.resize()); }
+function next() { if (++shoot.i < shoot.keys.length) return step(); if (shoot.then) { shoot.extra = true; navigator.vibrate?.([40, 60, 40]); return step(); } closeCamera(); }
+function closeCamera() { const s = shoot?.spot; if (s && photosAt(s)) toast(`Spot ${s.n}: ${many(photosAt(s), 'photo')} saved.`); shoot?.back?.destroy(); shoot = null; cam.stop(); aim.stop(); show('plan'); recall.set('open', { job: S.job.id }); refresh(); if (S.spot) reveal(S.spot); else requestAnimationFrame(() => view.resize()); }
 addEventListener('visibilitychange', async () => { // phones switch the camera off when you leave the app
   if (document.visibilityState !== 'visible' || !shoot || !$('camOff').hidden || cam.track?.readyState === 'live') return;
   try { cam.stop(); await cam.start(); } catch (e) { cameraOff(e); }

@@ -154,9 +154,9 @@ export class PlanView {
     this.hooks.draw(g, v);
   }
   paintNow() {
-    if (!this.levels.length || !this.cw) return;
+    if (!this.cw) return;
     const g = this.g; g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    g.fillStyle = getComputedStyle(this.cv).backgroundColor; g.fillRect(0, 0, this.cw, this.ch);
+    g.fillStyle = getComputedStyle(this.cv).backgroundColor; g.fillRect(0, 0, this.cw, this.ch); if (!this.levels.length) return; // blank until this job's own plan is ready
     this.scene(g, { k: this.k, x: this.x, y: this.y });
     if (this.lens) { // magnifier, so a finger never hides the point being placed
       const r = Math.min(66, this.ch * .24), [px, py] = this.toScreen(...this.lens), left = px > this.cw / 2, cx = left ? r + 12 : this.cw - r - 12, cy = r + 12, k = Math.min(4, Math.max(this.k * 2, 1.6));

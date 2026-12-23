@@ -63,6 +63,8 @@ claude-share{--claude-background:#2b3238;--claude-color:#fff}claude-share:empty:
 .three button{flex-direction:column;gap:4px;padding:5px;background:var(--soft);font-size:14px;min-height:92px}
 .three img{width:100%;height:78px;object-fit:cover;border-radius:6px;display:block}
 .three svg{height:46px}
+.strip{display:flex;gap:7px;overflow-x:auto;min-height:78px;margin-inline:-14px;padding:2px 14px;scrollbar-width:none}.strip::-webkit-scrollbar{display:none}
+.strip button{flex:none;padding:0;min-height:0;width:74px;height:74px;overflow:hidden;background:var(--soft)}.strip img{width:100%;height:100%;object-fit:cover;display:block}.strip .add{border:2px dashed var(--line);font-size:14px;line-height:1.2;padding:6px}
 .chips{display:flex;gap:7px;overflow-x:auto;margin-inline:-14px;padding:2px 14px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chips button{flex:none;background:var(--soft);min-height:44px;padding:6px 13px;font-size:15px;border:2px solid transparent}
