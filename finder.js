@@ -1,7 +1,7 @@
 // Screens for finding items in photos: set up the room, let Claude read, then check each find before it goes on the plan.
 import * as store from './store.js';
 import { LAYERS, layerOf, typeOf, drawMark } from './layers.js';
-import { SHOTS, ORDER, lensOf } from './camera.js';
+import { lensOf, keysOf, shotOf, nameOf, aimed } from './camera.js';
 import { reader, firstLook, secondLook, trouble, upright } from './find.js';
 import { suggest, lacks, parseFeet, showFeet, roomOf, heightAt, columnsOf } from './suggest.js';
 import { inClaude, copyLink } from './export.js';
@@ -12,7 +12,7 @@ export function finder(A) { // A: what this file needs from app.js
   const { S, view, esc, many } = A; let stale = true, result = { list: [], spots: new Map() }, moved = new Map(), reading = null, setup = null, now = null;
   const all = () => { if (stale) { result = suggest(S.job); for (const o of result.list) if (moved.has(o.id)) o.pts = moved.get(o.id); stale = false; } return result.list; };
   const waiting = () => S.job ? all().filter(o => !S.job.hidden.includes(o.layer)) : [];
-  const unread = s => ORDER.filter(k => s.shots[k] && !s.found?.[k]);
+  const unread = s => keysOf(s).filter(k => { const f = s.found?.[k]; return !f || f.scene === undefined && !f.items.length && !f.runs.length && !f.areas.length; }); // also photos an older version came back from with nothing
   const current = () => { const w = waiting(); return w.find(o => o.id === now) || w[0] || null; };
   const labelOf = o => layerOf(o.layer).types.find(t => t.id === o.type).name;
 
@@ -55,17 +55,23 @@ export function finder(A) { // A: what this file needs from app.js
     let problem = '';
     try {
       for (const s of list) {
-        const keys = unread(s), get = async k => { const p = s.shots[k], blob = await store.getFile(`${job.id}/p/${p.id}`); if (!blob) throw { code: 'image_rejected' }; if (p.mm === undefined) p.mm = await lensOf(blob); return blob; }; let left = keys.length;
-        say(`Spot ${s.n}: reading ${many(left, 'photo')}. This takes a minute or two.`); s.found ??= {};
-        const tried = await Promise.allSettled(keys.map(async k => { const blob = await get(k); if (stop.signal.aborted) throw { code: 'cancelled' }; const saw = await firstLook(ai, blob, s.shots[k].turn90 || 0, stop.signal); if (stop.signal.aborted) throw { code: 'cancelled' }; s.found[k] = saw; left--; await store.putJob(job); if (left) say(`Spot ${s.n}: ${many(left, 'photo')} left to read.`); }));
+        const keys = unread(s), get = async k => { const p = shotOf(s, k), blob = await store.getFile(`${job.id}/p/${p.id}`); if (!blob) throw { code: 'image_rejected' }; if (p.mm === undefined) p.mm = await lensOf(blob); return blob; }; let left = keys.length;
+        say(`Spot ${s.n}: reading ${many(left, 'photo')}. This takes a minute or two.`); s.found ??= {}; for (const d of Object.keys(job.decided || {})) if (keys.some(k => d.startsWith(`${s.id}.${k}.`))) delete job.decided[d]; // answers about an older photo or reading do not count for this one
+        const tried = await Promise.allSettled(keys.map(async k => { const blob = await get(k); if (stop.signal.aborted) throw { code: 'cancelled' }; const saw = await firstLook(ai, blob, shotOf(s, k).turn90 || 0, stop.signal); if (stop.signal.aborted) throw { code: 'cancelled' }; s.found[k] = saw; left--; await store.putJob(job); if (left) say(`Spot ${s.n}: ${many(left, 'photo')} left to read.`); }));
         const bad = tried.find(t => t.status === 'rejected'); if (bad) throw bad.reason;
-        const cands = []; for (const k of ORDER) if (s.found[k] && !s.found[k].double) { const blob = await get(k); for (const it of s.found[k].items) cands.push({ ...it, it, k, blob, turn90: s.shots[k].turn90 || 0 }); }
-        if (cands.length) { say(`Spot ${s.n}: double checking ${many(cands.length, 'item')} up close.`); await secondLook(ai, cands, stop.signal); for (const c of cands) { Object.assign(c.it, { uv: c.uv, sure: c.sure, doubt: c.doubt || '' }); if (c.dropped) s.found[c.k].items = s.found[c.k].items.filter(i => i !== c.it); } }
-        for (const k of ORDER) if (s.found[k]) s.found[k].double = true; await store.putJob(job); stale = true;
+        const cands = []; for (const k of keysOf(s)) if (s.found[k] && !s.found[k].double) { const blob = await get(k); for (const it of s.found[k].items) cands.push({ ...it, it, k, blob, turn90: shotOf(s, k).turn90 || 0 }); }
+        if (cands.length) { say(`Spot ${s.n}: double checking ${many(cands.length, 'item')} up close.`); await secondLook(ai, cands, stop.signal); for (const c of cands) { Object.assign(c.it, { uv: c.uv, sure: c.sure, doubt: c.doubt || '' }); if (c.dropped) { const f = s.found[c.k]; f.items = f.items.filter(i => i !== c.it); (f.skipped ??= []).push({ what: c.what, why: 'Neither look was sure it was real' }); } } }
+        for (const k of keysOf(s)) if (s.found[k]) s.found[k].double = true; await store.putJob(job); stale = true;
       }
     } catch (e) { if (e?.code !== 'cancelled') { console.error(e); problem = trouble(e); } }
-    if (stop.signal.aborted) return; reading = null; if (S.job !== job) return; stale = true; A.save(); const n = waiting().length; if (problem) A.toast(problem, 8000); else A.toast(n ? `Found ${many(n, 'thing')} to check.` : 'Nothing new was found in these photos.', 5000);
-    if (n && !problem) check(); else A.refresh();
+    if (stop.signal.aborted) return; reading = null; if (S.job !== job) return; stale = true; A.save(); const n = waiting().length; if (problem) A.toast(problem, 8000); else if (n) A.toast(`Found ${many(n, 'thing')} to check.`, 5000);
+    if (n && !problem) check(); else { A.refresh(); if (!problem) report(list, 'Nothing to put on the plan'); }
+  }
+  // Everything Claude said about each photo, and why anything was left out
+  function report(list, title = 'What Claude saw') {
+    all(); const name = w => { const [l, t] = String(w).split('.'); return layerOf(l)?.types?.find(x => x.id === t)?.name.toLowerCase() || w; }, count = l => { const by = new Map(); l.forEach(w => by.set(w, (by.get(w) || 0) + 1)); return [...by].map(([w, n]) => n > 1 ? `${w} (${n})` : w).join(', '); };
+    A.dialog(`<h2>${title}</h2>${list.map(s => { const L = result.spots.get(s.id), blind = (s.extra || []).filter(p => !aimed(p)).length; return `<div class="saw"><b>Spot ${s.n}</b>${keysOf(s).map(k => { const f = s.found?.[k]; if (!f) return ''; const saw = [...f.items, ...f.runs, ...f.areas].map(o => name(o.what)), lost = (L?.lost || []).filter(o => o.k === k).map(o => name(o.what)); return `<p><b>${esc(nameOf(s, k))} photo.</b> ${esc(f.scene || '')}<br>${saw.length ? `Named: ${esc(count(saw))}.` : 'Named nothing on the list.'}${lost.length ? ` <span class="danger">Too far away or too low to place: ${esc(count(lost))}.</span>` : ''}${(f.skipped || []).map(o => ` <span class="danger">Left out: ${esc(name(o.what))}. ${esc(o.why)}.</span>`).join('')}</p>`; }).join('')}${blind ? `<p class="fine">${many(blind, 'extra photo')} could not be used, because the phone did not record which way ${blind > 1 ? 'they' : 'it'} faced.</p>` : ''}</div>`; }).join('')}
+      <div class="row"><button class="big" data-do="no">Close</button></div>`, { no: A.closeDialog });
   }
   function elsewhere() {
     A.dialog(`<h2>Claude can't read photos in this view</h2><p>Open this page in Chrome or Safari instead, then open the same job file there.</p><div class="row"><button class="big" data-do="copy">Copy the link</button><button class="quiet" data-do="no">Close</button></div><p id="saved" class="fine" role="status"></p>`, { no: A.closeDialog, copy: async () => { const t = await copyLink(), p = document.getElementById('saved'); if (p) p.textContent = t; } });
@@ -83,7 +89,7 @@ export function finder(A) { // A: what this file needs from app.js
     }
     now = next?.id || null; stale = true; A.save(); if (!waiting().length) { S.checking = false; A.refresh(); return A.toast('All checked. Pull stations and other low things are usually below these photos, so add those by hand.', 7000); } look();
   }
-  const where = o => { const by = new Map(); for (const s of o.seen) { const n = S.job.spots.find(p => p.id === s.spot)?.n; if (!by.has(n)) by.set(n, []); by.get(n).push(SHOTS[s.k].name.toLowerCase()); } return [...by].map(([n, k]) => `Spot ${n}, ${[...new Set(k)].join(' and ')} photo${new Set(k).size > 1 ? 's' : ''}`).join('; '); };
+  const where = o => { const by = new Map(); for (const s of o.seen) { const n = S.job.spots.find(p => p.id === s.spot)?.n; if (!by.has(n)) by.set(n, []); by.get(n).push(nameOf(S.job.spots.find(p => p.id === s.spot), s.k).toLowerCase()); } return [...by].map(([n, k]) => `Spot ${n}, ${[...new Set(k)].join(' and ')} photo${new Set(k).size > 1 ? 's' : ''}`).join('; '); };
   const near2 = (a, b) => b && Math.hypot(a.x - b.x, a.y - b.y) < 45 * (S.job.scale || 1); // another spot close enough to see the same things
   const near = g => g < .75 ? 'Within about 6 in' : g < 1.5 ? 'Within about 1 ft' : `Within about ${Math.round(g)} ft`;
 
@@ -95,7 +101,7 @@ export function finder(A) { // A: what this file needs from app.js
   }
   const plain = d => String(d || '').replace(/[a-z]+\.[a-z]+/g, c => { const [l, t] = c.split('.'); return layerOf(l)?.types.find(x => x.id === t)?.name.toLowerCase() || c; });
   const pics = new Map();
-  async function picture(seen) { const key = seen.spot + seen.k; if (!pics.has(key)) { const s = S.job.spots.find(p => p.id === seen.spot), p = s?.shots[seen.k], b = p && await store.getFile(`${S.job.id}/p/${p.id}`); if (!b) return null; if (pics.size > 3) { const [k, old] = pics.entries().next().value; old.close?.(); pics.delete(k); } pics.set(key, await upright(b, p.turn90 || 0)); } return pics.get(key); }
+  async function picture(seen) { const key = seen.spot + seen.k; if (!pics.has(key)) { const s = S.job.spots.find(p => p.id === seen.spot), p = s && shotOf(s, seen.k), b = p && await store.getFile(`${S.job.id}/p/${p.id}`); if (!b) return null; if (pics.size > 3) { const [k, old] = pics.entries().next().value; old.close?.(); pics.delete(k); } pics.set(key, await upright(b, p.turn90 || 0)); } return pics.get(key); }
   async function crop(canvas, o, part) { // the piece of the photo around the find, ringed, or traced when it is long
     const seen = o.seen[0], p = await picture(seen).catch(() => null); if (!p || !canvas.isConnected) return; const line = seen.line?.map(q => [q[0] * p.width, q[1] * p.height]), span = line ? Math.max(...[0, 1].map(i => Math.max(...line.map(q => q[i])) - Math.min(...line.map(q => q[i])))) * 1.25 : 0, mid = line ? [0, 1].map(i => (Math.max(...line.map(q => q[i])) + Math.min(...line.map(q => q[i]))) / 2) : [seen.uv[0] * p.width, seen.uv[1] * p.height];
     const g = canvas.getContext('2d'), size = Math.min(Math.max(Math.max(p.width, p.height) * part, span), p.width, p.height), x = Math.min(Math.max(mid[0] - size / 2, 0), p.width - size), y = Math.min(Math.max(mid[1] - size / 2, 0), p.height - size), W = canvas.width, k = W / size;
@@ -108,6 +114,7 @@ export function finder(A) { // A: what this file needs from app.js
     fAgain() { A.dialog(`<h2>Read spot ${S.spot.n} again?</h2><p>This asks Claude again and replaces what it found here. Marks you already added stay on the plan.</p><div class="row"><button class="big" data-do="yes">Read again</button><button class="quiet grow" data-do="no">Cancel</button></div>`, { no: A.closeDialog, yes: () => { const s = S.spot; A.closeDialog(); A.remember(); delete s.found; for (const k of Object.keys(S.job.decided || {})) if (k.startsWith(s.id)) delete S.job.decided[k]; stale = true; find([s]); } }); },
     fRoom() { Object.assign(setup, { step: 'room', pts: [] }); A.refresh(); }, fOpen() { Object.assign(setup, { step: S.job.scale ? 'cols' : 'scale', pts: [] }); A.refresh(); }, fDone: finishStep, fCancel() { setup = null; A.refresh(); },
     fAdd() { decide('added'); }, fNo() { decide('no'); }, fSkip() { step(1); }, fClose() { S.checking = false; A.refresh(); },
+    fSaw() { report(S.spot ? [S.spot] : S.job.spots.filter(s => s.found)); },
     async fPic() { const o = current(); if (!o) return; const c = document.createElement('canvas'); c.width = c.height = 1000; A.dialog(`<div id="fBig"></div><p><b>${esc(labelOf(o))}</b><br><span class="fine" style="color:#b9c3c9">${esc(where(o))}</span></p><div class="row"><button class="quiet grow" data-do="no">Close</button></div>`, { no: A.closeDialog }, 'photo'); document.getElementById('fBig').append(c); crop(c, o, .42); },
   };
 
@@ -121,7 +128,7 @@ export function finder(A) { // A: what this file needs from app.js
     spotPart(s) { // extra buttons under a spot that has photos
       const n = unread(s).length, w = waiting().filter(o => o.seen.some(q => q.spot === s.id)).length, L = result.spots.get(s.id); if (!Object.keys(s.shots).length) return '';
       if (n) return `<div class="row"><button class="${Object.keys(s.shots).length === 3 ? 'big' : 'quiet grow'}" data-do="fFind">Find items in ${n === 3 ? 'these photos' : many(n, 'photo')}</button></div>`;
-      return `${L ? `<p class="fine">${L.tied >= 2 && !L.unsure ? `Matched to ${L.used.column ? 'the columns' : 'the room'}. ${L.moved < .4 ? 'You tapped within a few inches of where you stood.' : `You were about ${L.moved < .8 ? '6 in' : Math.round(L.moved) + ' ft'} from where you tapped.`}` : 'Not matched to the plan, so places from here are rough. Check the room outline and height.'}${L.far ? ` ${L.far === 1 ? 'One thing was' : L.far + ' things were'} too far away or hung too low to place from here.` : ''}${[...result.spots.keys()].some(id => id !== s.id && near2(s, S.job.spots.find(p => p.id === id))) ? '' : ' Photos from the opposite side will catch what this spot missed.'}</p>` : ''}<div class="row">${w ? `<button class="big" data-do="fCheck">Check ${many(w, 'found item')}</button>` : ''}<button class="quiet grow" data-do="fSetup">Room and height</button><button class="quiet grow" data-do="fAgain">Read again</button></div>`;
+      return `${L ? `<p class="fine">${L.tied >= 2 && !L.unsure ? `Matched to ${L.used.column ? 'the columns' : 'the room'}. ${L.moved < .4 ? 'You tapped within a few inches of where you stood.' : `You were about ${L.moved < .8 ? '6 in' : Math.round(L.moved) + ' ft'} from where you tapped.`}` : 'Not matched to the plan, so places from here are rough. Check the room outline and height.'}${L.far ? ` ${L.far === 1 ? 'One thing was' : L.far + ' things were'} too far away or hung too low to place from here.` : ''}${[...result.spots.keys()].some(id => id !== s.id && near2(s, S.job.spots.find(p => p.id === id))) ? '' : ' Photos from the opposite side will catch what this spot missed.'}</p>` : ''}<div class="row">${w ? `<button class="big" data-do="fCheck">Check ${many(w, 'found item')}</button>` : ''}<button class="quiet grow" data-do="fSaw">What Claude saw</button><button class="quiet grow" data-do="fSetup">Room and height</button><button class="quiet grow" data-do="fAgain">Read again</button></div>`;
     },
     idlePart() { const u = S.job.spots.filter(s => unread(s).length), w = waiting().length; return (w ? `<div class="row"><button class="big" data-do="fCheck">Check ${many(w, 'found item')}</button></div>` : '') + (u.length ? `<div class="row"><button class="${w ? 'quiet grow' : 'big'}" data-do="fFindAll">Find items in ${u.length > 1 ? `photos from ${u.length} spots` : `photos from spot ${u[0].n}`}</button></div>` : ''); },
     undoStep() { if (!setup) return false; if (setup.step === 'cols' && setup.cols.length) setup.cols.pop(); else if (setup.pts.length) setup.pts.pop(); else setup = null; A.refresh(); return true; },

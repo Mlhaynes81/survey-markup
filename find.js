@@ -25,10 +25,10 @@ export async function upright(blob, turn90 = 0) { // a drawable picture with up 
 // ---------- first look: everything in one photo ----------
 const HINTS = {
   'sprinkler.main': 'larger sprinkler pipe that smaller sprinkler pipes connect to', 'sprinkler.branch': 'smaller sprinkler pipe that sprinklers screw into', 'sprinkler.head': 'one sprinkler: pendent, upright, sidewall, or a flat cover plate',
-  'alarm.horn': 'fire alarm horn, strobe or speaker/strobe: has a clear flash lens or says FIRE', 'alarm.pull': 'manual pull station on a wall', 'alarm.smoke': 'round vented smoke detector, often with a small light', 'alarm.heat': 'heat detector', 'alarm.duct': 'smoke detector box on a duct', 'alarm.panel': 'fire alarm panel', 'alarm.module': 'small fire alarm module box',
-  'structure.girder': 'deep steel beam or girder', 'structure.joist': 'open web bar joist. Give at most 4', 'structure.column': 'leave this out here, use columns below', 'mech.duct': 'round or square air duct', 'mech.unit': 'hanging heating or cooling unit, fan or heater', 'mech.diffuser': 'supply or return grille in the ceiling',
+  'alarm.horn': 'fire alarm horn, strobe or speaker/strobe: has a clear flash lens or says FIRE', 'alarm.pull': 'manual pull station on a wall', 'alarm.smoke': 'smoke detector or smoke alarm, round or square, vented, often with a small light, in a home, office or store', 'alarm.heat': 'heat detector', 'alarm.duct': 'smoke detector box on a duct', 'alarm.panel': 'fire alarm panel', 'alarm.module': 'small fire alarm module box',
+  'structure.girder': 'deep steel beam or girder', 'structure.joist': 'open web bar joist. Give at most 4', 'structure.column': 'leave this out here, use columns below', 'mech.duct': 'round or square air duct', 'mech.unit': 'hanging heating or cooling unit or heater', 'mech.diffuser': 'supply or return air diffuser, grille, register or vent, in a ceiling or high on a wall', 'mech.fan': 'ceiling fan with blades. Point to its middle',
   'refrig.line': 'insulated or copper refrigeration piping', 'refrig.unit': 'refrigeration equipment', 'elec.conduit': 'electrical conduit. Give the main runs, at most 6', 'elec.tray': 'cable tray or a bundle of cables on hooks', 'elec.light': 'light fixture or row of lights: give both ends', 'elec.unit': 'transformer or electrical box larger than about 2 ft',
-  'other.line': 'any other long thing that sprinkler piping would have to avoid', 'other.area': 'any other large thing that sprinkler piping would have to avoid',
+  'other.line': 'any other long thing that sprinkler piping would have to avoid', 'other.area': 'any other large thing that sprinkler piping would have to avoid', 'other.item': 'any other single thing on or hanging from the ceiling that would be in the way, such as a ceiling light or lamp. Give at most 4',
 };
 const names = kind => LAYERS.flatMap(l => l.types.filter(t => t.kind === kind && l.id + '.' + t.id !== 'structure.column').map(t => `  ${l.id}.${t.id}: ${t.name}${HINTS[l.id + '.' + t.id] ? ` (${HINTS[l.id + '.' + t.id]})` : ''}`)).join('\n');
 
@@ -39,8 +39,11 @@ Picture sizes in pixels, width x height: ${views.map((v, i) => `${i + 1}: ${v.tw
 
 Every position you give is [x, y] in pixels in the picture you name, counted from that picture's top left corner. Use the picture where the thing is clearest and largest. Put the point on the exact middle of the thing. Accurate positions matter more than long lists.
 
-Reply with only one JSON object with these keys:
-"items": single things. Each {"what", "picture", "at": [x, y], "on": "ceiling" | "wall" | "hanging", "sure": 0 to 100, "why": a few words on what you can actually see}
+The building can be anything from a warehouse to a home. Look over the whole ceiling and the tops of the walls before you answer.
+
+Reply with only one JSON object with these keys, in this order:
+"scene": one or two plain sentences: what this photo shows, everything you can see on or near the ceiling, and anything that makes it hard to read (dark, blurry, sideways, blank)
+"items": single things. Each {"what", "picture", "at": [x, y], "wide": about how many pixels wide it is in that picture, "on": "ceiling" | "wall" | "hanging", "sure": 0 to 100, "why": a few words on what you can actually see}
 "runs": long things. Each {"what", "picture", "points": [[x, y], ...] along its middle, from one visible end to the other with a point at each bend, "sure", "why", "reads": any size or text you can read on it, else ""}
 "areas": big things with a shape. Each {"what", "picture", "corners": four [x, y] around its underside, "sure", "why"}
 "room_corners": each place where two walls meet the ceiling. Each {"picture", "at": [x, y]}
@@ -64,16 +67,27 @@ Rules:
 
 const num = v => typeof v === 'number' && isFinite(v), pair = p => Array.isArray(p) && p.length >= 2 && num(p[0]) && num(p[1]);
 const KNOWN = new Map(LAYERS.flatMap(l => l.types.map(t => [l.id + '.' + t.id, t.kind])));
+// When Claude uses a name that is not on the list, or puts a thing in the wrong list, keep the thing and say so. Never lose it.
+const ALIKE = [[/smoke|carbon/, 'alarm.smoke'], [/heat det/, 'alarm.heat'], [/horn|strobe/, 'alarm.horn'], [/pull/, 'alarm.pull'], [/sprinkler|\bhead/, 'sprinkler.head'], [/\bfan/, 'mech.fan'], [/diffuser|grill|register|\bvent/, 'mech.diffuser']], REST = { symbol: 'other.item', line: 'other.line', area: 'other.area' };
+function nameFor(what, kind) { // [name this app has, what to tell the person]
+  const w = String(what ?? '').toLowerCase().trim(); if (!w || w === 'structure.column') return null; if (KNOWN.get(w) === kind) return [w, ''];
+  const like = kind === 'symbol' && ALIKE.find(([r]) => r.test(w.replace(/[._-]+/g, ' ')))?.[1]; return like ? [like, ''] : [REST[kind], 'Claude called it: ' + w.slice(0, 40)];
+}
 // Check everything in the answer, and turn positions into fractions of the whole photo
 export function tidyAnswer(a, views) {
   const W = views[0].w, H = views[0].h, list = k => Array.isArray(a?.[k]) ? a[k].slice(0, 60) : [], text = (v, n = 120) => typeof v === 'string' ? v.slice(0, n) : '';
-  const at = (o, p) => { const v = views[(num(o.picture) ? Math.round(o.picture) : 1) - 1]; if (!v || !pair(p) || p[0] < -8 || p[1] < -8 || p[0] > v.tw + 8 || p[1] > v.th + 8) return null; return [Math.min(1, Math.max(0, (v.x + p[0] / v.tw * v.w) / W)), Math.min(1, Math.max(0, (v.y + p[1] / v.th * v.h) / H))]; };
-  const base = (o, kind) => KNOWN.get(o?.what) === kind ? { what: o.what, sure: num(o.sure) ? Math.min(100, Math.max(0, o.sure)) : 50, why: text(o.why) } : null;
+  const at = (o, p) => { let v = views[(num(o.picture) ? Math.round(o.picture) : 1) - 1] || views[0]; if (!pair(p) || p[0] < -8 || p[1] < -8) return null; if (p[0] > v.tw + 8 || p[1] > v.th + 8) { v = views[0]; if (p[0] > v.tw + 8 || p[1] > v.th + 8) return null; } return [Math.min(1, Math.max(0, (v.x + p[0] / v.tw * v.w) / W)), Math.min(1, Math.max(0, (v.y + p[1] / v.th * v.h) / H))]; };
+  const skipped = [], skip = (o, why) => { skipped.push({ what: text(o?.what, 40) || 'something', why }); return []; };
+  const base = (o, kind) => { const n = nameFor(o?.what, kind); return n && { what: n[0], sure: num(o.sure) ? Math.min(100, Math.max(0, o.sure)) : 50, why: text(o.why), ...(n[1] && { doubt: n[1] }) }; };
+  // single things that were put in with the long or large ones
+  const strays = [...list('runs').map(o => [o, 'points']), ...list('areas').map(o => [o, 'corners'])].filter(([o]) => KNOWN.get(o?.what) === 'symbol' && o.what !== 'structure.column').map(([o, key]) => { const p = (Array.isArray(o[key]) ? o[key] : []).filter(pair), X = p.map(q => q[0]), Y = p.map(q => q[1]); return { ...o, at: p.length ? [(Math.min(...X) + Math.max(...X)) / 2, (Math.min(...Y) + Math.max(...Y)) / 2] : null, wide: p.length ? Math.max(...X) - Math.min(...X) : 0 }; }), own = k => list(k).filter(o => KNOWN.get(o?.what) !== 'symbol');
   const many = (o, key) => (Array.isArray(o[key]) ? o[key] : []).slice(0, 12).map(p => at(o, p)).filter(Boolean);
+  const across = o => { const v = views[(num(o.picture) ? Math.round(o.picture) : 1) - 1] || views[0]; return num(o.wide) && o.wide > 0 ? Math.min(1, o.wide / v.tw * v.w / W) : 0; }, bad = 'Claude did not say where in the photo it is';
   return {
-    items: list('items').flatMap(o => { const b = base(o, 'symbol'), uv = b && at(o, o.at); return uv ? [{ ...b, uv, on: ['wall', 'hanging'].includes(o.on) ? o.on : 'ceiling' }] : []; }),
-    runs: list('runs').flatMap(o => { const b = base(o, 'line'), pts = b ? many(o, 'points') : []; return pts.length > 1 ? [{ ...b, pts, reads: text(o.reads, 60) }] : []; }),
-    areas: list('areas').flatMap(o => { const b = base(o, 'area'), pts = b ? many(o, 'corners') : []; return pts.length > 2 ? [{ ...b, pts }] : []; }),
+    scene: text(a?.scene, 400), skipped,
+    items: [...list('items'), ...strays].flatMap(o => { const b = base(o, 'symbol'), uv = b && at(o, o.at); if (b && !uv) return skip(o, bad); return uv ? [{ ...b, uv, wide: across(o), on: ['wall', 'hanging'].includes(o.on) ? o.on : 'ceiling' }] : []; }),
+    runs: own('runs').flatMap(o => { const b = base(o, 'line'), pts = b ? many(o, 'points') : []; if (b && pts.length < 2) return skip(o, bad); return pts.length > 1 ? [{ ...b, pts, reads: text(o.reads, 60) }] : []; }),
+    areas: own('areas').flatMap(o => { const b = base(o, 'area'), pts = b ? many(o, 'corners') : []; if (b && pts.length < 3) return skip(o, bad); return pts.length > 2 ? [{ ...b, pts }] : []; }),
     corners: list('room_corners').flatMap(o => { const p = at(o, o?.at); return p ? [p] : []; }),
     edges: list('wall_tops').flatMap(o => { const p = at(o, o?.from), q = at(o, o?.to); return p && q && Math.hypot(p[0] - q[0], p[1] - q[1]) > .04 ? [[p, q]] : []; }),
     columns: list('columns').flatMap(o => { const foot = at(o, o?.low); return foot ? [{ foot, top: o.top ? at(o, o.top) : null }] : []; }),
@@ -92,7 +106,7 @@ export const secondPrompt = (n, sheets) => `You are double checking close-up pho
 
 ${sheets > 1 ? `There are ${sheets} pictures. Each` : 'The picture'} is a grid of numbered close-ups, ${ACROSS} across, each ${CELL} x ${CELL} pixels. The numbers run from 1 to ${n}. A thin pink ring marks the middle of each close-up.
 
-For each number, decide what single thing is at the ring, using only what you can see. Reply with only a JSON array, one entry per number:
+For each number, decide what single thing is at the ring, using only what you can see. It can be larger or smaller than the ring. Reply with only a JSON array, one entry per number:
 {"n": number, "what": a name from the list, or "none", "sure": 0 to 100, "at": [x, y] the exact middle of the thing, in pixels from the top left corner of that one close-up, "why": a few words}
 
 Names:
@@ -104,7 +118,7 @@ export async function secondLook(ai, cands, signal) {
   if (!cands.length) return 0; const sheets = [], per = ACROSS * DOWN, pics = new Map(), crop = []; let dropped = 0;
   for (let i = 0; i < cands.length; i++) {
     const c = cands[i], cell = i % per; if (!cell) { const s = document.createElement('canvas'); s.width = CELL * ACROSS; s.height = CELL * Math.min(DOWN, Math.ceil((cands.length - i) / ACROSS)); const g = s.getContext('2d'); g.fillStyle = '#222'; g.fillRect(0, 0, s.width, s.height); sheets.push(s); }
-    if (!pics.has(c.blob)) pics.set(c.blob, await upright(c.blob, c.turn90)); const p = pics.get(c.blob), size = Math.max(p.width, p.height) * .085, x = c.uv[0] * p.width - size / 2, y = c.uv[1] * p.height - size / 2, g = sheets.at(-1).getContext('2d'), ox = cell % ACROSS * CELL, oy = Math.floor(cell / ACROSS) * CELL;
+    if (!pics.has(c.blob)) pics.set(c.blob, await upright(c.blob, c.turn90)); const p = pics.get(c.blob), long = Math.max(p.width, p.height), size = Math.min(long * .5, Math.max(long * .085, (c.wide || 0) * p.width * 2.2)), x = c.uv[0] * p.width - size / 2, y = c.uv[1] * p.height - size / 2, g = sheets.at(-1).getContext('2d'), ox = cell % ACROSS * CELL, oy = Math.floor(cell / ACROSS) * CELL;
     crop.push({ x, y, size, w: p.width, h: p.height }); g.save(); g.beginPath(); g.rect(ox + 1, oy + 1, CELL - 2, CELL - 2); g.clip(); g.imageSmoothingQuality = 'high'; g.drawImage(p, x, y, size, size, ox, oy, CELL, CELL);
     g.strokeStyle = '#ff3d97'; g.lineWidth = 1.5; g.beginPath(); g.arc(ox + CELL / 2, oy + CELL / 2, 62, 0, 7); g.stroke(); g.fillStyle = '#000'; g.fillRect(ox, oy, 38, 28); g.fillStyle = '#fff'; g.font = '700 21px Arial'; g.fillText(i + 1, ox + 7, oy + 21); g.restore();
   }
@@ -115,8 +129,8 @@ export async function secondLook(ai, cands, signal) {
     for (const o of Array.isArray(ans) ? ans : []) {
       const i = Math.round(o?.n) - 1, c = cands[i], k = crop[i]; if (!c || c.checked) continue; c.checked = true; const sure = num(o.sure) ? Math.min(100, Math.max(0, o.sure)) : 50;
       if (o.what === c.what) { c.sure = Math.round((c.sure + sure) / 2 + 5); c.sure = Math.min(99, c.sure); if (pair(o.at) && Math.hypot(o.at[0] - CELL / 2, o.at[1] - CELL / 2) < 95) c.uv = [(k.x + o.at[0] / CELL * k.size) / k.w, (k.y + o.at[1] / CELL * k.size) / k.h]; }
-      else if (o.what === 'none' && sure >= 75) { c.dropped = true; dropped++; }
-      else { c.sure = Math.min(45, c.sure); c.doubt = o.what === 'none' ? 'The second look was not sure it is a real item' : KNOWN.get(o.what) === 'symbol' ? 'The second look said: ' + o.what : 'The two looks did not agree'; }
+      else if (o.what === 'none' && sure >= 75 && c.sure < 50) { c.dropped = true; dropped++; } // both looks doubt it. It still shows under What Claude saw
+      else { c.sure = Math.min(o.what === 'none' ? 30 : 45, c.sure); c.doubt = o.what === 'none' ? 'The second look was not sure it is a real item' : KNOWN.get(o.what) === 'symbol' ? 'The second look said: ' + o.what : 'The two looks did not agree'; }
     }
   }
   for (const c of cands) if (!c.checked) { c.sure = Math.min(50, c.sure); c.doubt ||= 'Not double checked'; }

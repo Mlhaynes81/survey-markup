@@ -1,10 +1,11 @@
 // Turns what Claude saw in the photos into suggested marks on the plan. Pure logic, no screen and no network.
 // Nothing here reaches the export: a suggestion becomes a mark only when the person adds it.
 import { LAYERS, typeOf } from './layers.js';
-import { SHOTS, ORDER } from './camera.js';
+import { SHOTS, keysOf, shotOf } from './camera.js';
 import { lock, place, cross, rayOf, focalOf, wrap } from './locate.js';
 
 export const EYE = 5;           // a phone is held about 5 ft above the floor; room corners in the photos correct this
+const ROUGH = 'It is far away or low in the photo, so its place is rough.';
 const FAR = 45, LOW = 11;       // farther than this, or flatter than this many degrees, a photo cannot place things usefully
 
 // 10  10.5  10'  10'-6"  10' 6 1/2"  10 ft 6 in  -> feet
@@ -21,13 +22,13 @@ export const columnsOf = job => [...(job.cols || []), ...job.marks.filter(m => m
 export const lacks = (job, s) => !job.scale ? 'scale' : !heightAt(job, s) ? 'height' : !roomOf(job, s) && columnsOf(job).length < 2 ? 'known' : null;
 
 export function lockSpot(job, s) {
-  const ft = job.scale, r = roomOf(job, s), H = heightAt(job, s) - EYE, keys = ORDER.filter(k => s.shots[k]);
+  const ft = job.scale, r = roomOf(job, s), H = heightAt(job, s) - EYE, keys = keysOf(s);
   const photos = keys.map(k => {
-    const p = s.shots[k], has = p.tilt != null && p.turn != null, side = (p.turn90 || 0) % 180 !== 0, w = side ? p.h : p.w, h = side ? p.w : p.h, f = s.found?.[k] || {};
+    const p = shotOf(s, k), has = p.tilt != null && p.turn != null, side = (p.turn90 || 0) % 180 !== 0, w = side ? p.h : p.w, h = side ? p.w : p.h, f = s.found?.[k] || {};
     // photos are always shown to Claude upright, so only the small leftover roll counts
     return { w, h, f: focalOf(w, h, p.mm || 25.5), head: s.dir + (has ? p.turn : SHOTS[k].turn), tilt: has ? p.tilt : 35, roll: has && p.roll != null ? p.roll - 90 * Math.round(p.roll / 90) : 0, guess: !has, corners: f.corners || [], edges: f.edges || [], columns: f.columns || [] };
   });
-  const L = lock({ cam: [s.x / ft, -s.y / ft], H, photos, room: r && { x0: r.x0 / ft, x1: r.x1 / ft, y0: -r.y1 / ft, y1: -r.y0 / ft }, columns: columnsOf(job).map(c => [c[0] / ft, -c[1] / ft]), sdF: keys.some(k => s.shots[k].mm) ? .03 : .08, sdH: .45 });
+  const L = lock({ cam: [s.x / ft, -s.y / ft], H, photos, room: r && { x0: r.x0 / ft, x1: r.x1 / ft, y0: -r.y1 / ft, y1: -r.y0 / ft }, columns: columnsOf(job).map(c => [c[0] / ft, -c[1] / ft]), sdF: keys.some(k => shotOf(s, k).mm) ? .03 : .08, sdH: .45 });
   L.keys = keys; L.tied = L.used.corner + L.used.edge + L.used.column; return L;
 }
 
@@ -39,16 +40,18 @@ const mean = (a, b) => { const wa = 1 / a.give ** 2, wb = 1 / b.give ** 2, w = w
 export function suggest(job) {
   const spots = new Map(), pts = [], runs = [], areas = [];
   for (const s of job.spots) {
-    if (!s.found || lacks(job, s)) continue; const L = lockSpot(job, s); L.far = 0; spots.set(s.id, L);
+    if (!s.found || lacks(job, s)) continue; const L = lockSpot(job, s); L.far = 0; L.lost = []; spots.set(s.id, L); const inside = !!roomOf(job, s);
     for (const [i, k] of L.keys.entries()) {
-      const f = s.found[k]; if (!f) continue; const put = uv => { const p = place(L, i, uv); return p && p.away <= FAR && (p.on !== 'ceiling' || p.up >= LOW) ? p : null; };
+      const f = s.found[k]; if (!f) continue; const put = (uv, below = 0) => { const p = place(L, i, uv, { below }); if (!p) return null; const good = p.away <= FAR && (p.on !== 'ceiling' || p.up >= LOW); return good ? p : inside ? { ...p, rough: true } : null; }; // the walls of a room keep a far thing from running off, so show it and say so
+      const gone = it => { L.far++; L.lost.push({ k, what: it.what }); }, why = (it, p) => it.doubt || (p.some(q => q.rough) ? ROUGH : '');
       const base = (it, n, kind) => ({ key: `${s.id}.${k}.${kind}${n}`, what: it.what, sure: it.sure, doubt: it.doubt || '', reads: it.reads || '', hangs: it.on === 'hanging', seen: [{ spot: s.id, k, uv: it.uv || mid(it.pts), line: it.uv ? undefined : it.pts }], s: L, i });
-      (f.items || []).forEach((it, n) => { const p = put(it.uv); if (!p) return void L.far++; pts.push({ ...base(it, n, 'i'), uv: it.uv, ...p }); });
-      (f.runs || []).forEach((it, n) => { const p = it.pts.map(put).filter(Boolean); if (p.length < 2) return void L.far++; runs.push({ ...base(it, n, 'r'), p, give: Math.max(...p.map(q => q.give)) }); });
-      (f.areas || []).forEach((it, n) => { const p = it.pts.map(put).filter(Boolean); if (p.length < 3) return void L.far++; const X = p.map(q => q.x), Y = p.map(q => q.y); areas.push({ ...base(it, n, 'a'), x0: Math.min(...X), x1: Math.max(...X), y0: Math.min(...Y), y1: Math.max(...Y), give: Math.max(...p.map(q => q.give)) }); });
+      // ceiling fans hang about a foot below the ceiling
+      (f.items || []).forEach((it, n) => { const p = put(it.uv, it.what === 'mech.fan' ? Math.min(1, L.H * .3) : 0); if (!p) return gone(it); pts.push({ ...base(it, n, 'i'), uv: it.uv, ...p }); });
+      (f.runs || []).forEach((it, n) => { const p = it.pts.map(put).filter(Boolean); if (p.length < 2) return gone(it); runs.push({ ...base(it, n, 'r'), p, doubt: why(it, p), give: Math.max(...p.map(q => q.give)) }); });
+      (f.areas || []).forEach((it, n) => { const p = it.pts.map(put).filter(Boolean); if (p.length < 3) return gone(it); const X = p.map(q => q.x), Y = p.map(q => q.y); areas.push({ ...base(it, n, 'a'), doubt: why(it, p), x0: Math.min(...X), x1: Math.max(...X), y0: Math.min(...Y), y1: Math.max(...Y), give: Math.max(...p.map(q => q.give)) }); });
     }
   }
-  const out = [], done = new Set(Object.keys(job.decided || {})), join = (a, b) => ({ keys: [...a.keys, ...b.keys], seen: [...a.seen, ...b.seen], sure: Math.max(a.sure, b.sure), doubt: a.doubt && b.doubt ? a.doubt : '', reads: a.reads || b.reads });
+  const out = [], done = new Set(Object.keys(job.decided || {})), join = (a, b) => ({ keys: [...a.keys, ...b.keys], seen: [...a.seen, ...b.seen], sure: Math.max(a.sure, b.sure), doubt: a.doubt && b.doubt ? a.doubt : '', rough: a.rough && b.rough, reads: a.reads || b.reads });
 
   // ---- single things. First the same thing in two photos from one spot, then from two spots.
   let list = pts.map(p => ({ ...p, keys: [p.key], views: [p] }));
@@ -64,8 +67,8 @@ export function suggest(job) {
   pairs.sort((p, q) => p.cost - q.cost); const used = new Set(), whole = []; for (const p of pairs) { if (used.has(p.a) || used.has(p.b)) continue; used.add(p.a); used.add(p.b); whole.push({ ...list[p.a], ...join(list[p.a], list[p.b]), ...p.fix, two: true }); }
   list.forEach((p, i) => { if (!used.has(i)) whole.push(p); });
   for (const p of whole) {
-    if (p.hangs && !p.two) { const low = place(p.s, p.i, p.uv, { below: 4 }); if (low) p.give = Math.max(p.give, Math.hypot(low.x - p.x, low.y - p.y) / 1.5); } // one spot cannot tell how far a hanging thing is
-    out.push({ ...tidy(p), pts: [[p.x, p.y]], high: p.high ?? (p.on !== 'ceiling' && p.z ? p.z + EYE : null), wall: p.on !== 'ceiling', alone: p.hangs && !p.two });
+    if (p.hangs && !p.two) { const low = place(p.s, p.i, p.uv, { below: Math.min(4, p.s.H * .4) }); if (low) p.give = Math.max(p.give, Math.hypot(low.x - p.x, low.y - p.y) / 1.5); } // one spot cannot tell how far a hanging thing is
+    out.push({ ...tidy(p), doubt: p.doubt || (p.rough && !p.two ? ROUGH : ''), pts: [[p.x, p.y]], high: p.high ?? (p.on !== 'ceiling' && p.z ? p.z + EYE : null), wall: p.on !== 'ceiling', alone: p.hangs && !p.two });
   }
 
   // ---- pipes, ducts and other long things: pull nearly square lines straight, then join pieces of the same run

@@ -44,6 +44,7 @@ export const LAYERS = [
     { id: 'duct',     name: 'Duct',             kind: 'line', w: 8, band: true, fields: ['size', 'bottom', 'note'] },
     { id: 'unit',     name: 'Equipment',        kind: 'area', fields: ['name', 'bottom', 'note'] },
     { id: 'diffuser', name: 'Diffuser or grille', kind: 'symbol', fields: ['size', 'bottom', 'note'] },
+    { id: 'fan',      name: 'Ceiling fan',      kind: 'symbol', fields: ['size', 'bottom', 'note'] },
   ] },
   { id: 'refrig', name: 'Refrigeration lines', color: '#00838f', types: [
     { id: 'line', name: 'Refrigeration line',      kind: 'line', w: 2.4, fields: ['size', 'bottom', 'note'] },
@@ -58,6 +59,7 @@ export const LAYERS = [
   { id: 'other', name: 'Other obstructions', color: '#7327a5', types: [
     { id: 'line', name: 'Long obstruction', kind: 'line', w: 3, fields: ['name', 'size', 'bottom', 'note'] },
     { id: 'area', name: 'Obstruction area', kind: 'area', fields: ['name', 'size', 'bottom', 'note'] },
+    { id: 'item', name: 'Other item',       kind: 'symbol', fields: ['name', 'size', 'bottom', 'note'] },
   ] },
 ];
 
@@ -92,6 +94,8 @@ const SHAPES = {
   'alarm.module': m => boxed(m.label || 'AOM'),
   'structure.column': () => [{ p: [-.7, -.8, .7, -.8], w: 2 }, { p: [0, -.8, 0, .8], w: 2 }, { p: [-.7, .8, .7, .8], w: 2 }],
   'mech.diffuser': () => [{ p: box(-.8, -.8, .8, .8), z: 1, f: 'white' }, { p: [-.8, -.8, .8, .8] }, { p: [.8, -.8, -.8, .8] }],
+  'mech.fan':     () => [{ c: [0, 0, 1], f: 'white' }, { p: [-.7, -.7, .7, .7], w: 2 }, { p: [.7, -.7, -.7, .7], w: 2 }, { c: [0, 0, .24], f: 'solid' }],
+  'other.item':   () => [{ p: [0, -1, 1, 0, 0, 1, -1, 0], z: 1, f: 'white' }, { c: [0, 0, .24], f: 'solid' }],
 };
 export const shapeOf = m => SHAPES[m.layer + '.' + m.type](m);
 

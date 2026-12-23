@@ -8,6 +8,11 @@ export const SHOTS = { // in the order they are taken; turn is degrees right of 
   R: { name: 'Right',    turn: 45,  file: '3 Right 45' },
 };
 export const ORDER = ['C', 'L', 'R'];
+// The photos at a spot that can be placed on the plan: the 3 guided ones, and any extra whose direction the phone recorded
+export const shotOf = (s, k) => k[0] === 'x' ? s.extra?.find(p => 'x' + p.id === k) : s.shots[k];
+export const aimed = p => p.tilt != null && p.turn != null;
+export const keysOf = s => [...ORDER.filter(k => s.shots[k]), ...(s.extra || []).filter(aimed).map(p => 'x' + p.id)];
+export const nameOf = (s, k) => k[0] === 'x' ? 'Extra ' + ((s.extra || []).findIndex(p => 'x' + p.id === k) + 1) : SHOTS[k].name;
 export const TILT = { best: 35, slack: 5 };  // 30 to 40 degrees up, from the coverage test
 export const TURN = { slack: 6 };
 

@@ -253,7 +253,7 @@ function photoPanel() {
     <p>${left === 3 ? "Drag the arrow to point the way you're facing. Drag the number to fine-tune the place." : left ? `${many(left, 'photo')} still to take.` : 'Tap the plan for the next spot.'}</p>
     ${have.length ? `<div class="three">${['L', 'C', 'R'].map(k => `<button data-do="${s.shots[k] ? 'look' : 'one'}" data-arg="${k}">${s.shots[k] ? `<img data-thumb="${esc(s.shots[k].id)}" alt="${SHOTS[k].name} photo">` : wedge(SHOTS[k].turn)}${SHOTS[k].name}</button>`).join('')}</div>` : ''}
     ${left ? `<div class="row"><button class="big" data-do="shoot">${left === 3 ? 'Take 3 photos' : left === 1 ? 'Take the last photo' : 'Take the other 2 photos'}</button></div>` : ''}${F.spotPart(s)}
-    ${s.extra?.length ? `<div class="strip" role="group" aria-label="Extra photos">${left ? '' : '<button data-do="more" class="add">Add more</button>'}${s.extra.map((p, i) => `<button data-do="look" data-arg="x${i}"><img data-thumb="${esc(p.id)}" alt="Extra photo ${i + 1}"></button>`).join('')}</div><p class="fine">Extra photos are kept here for reference. Finding items uses only the 3 guided ones.</p>` : ''}
+    ${s.extra?.length ? `<div class="strip" role="group" aria-label="Extra photos">${left ? '' : '<button data-do="more" class="add">Add more</button>'}${s.extra.map((p, i) => `<button data-do="look" data-arg="x${i}"><img data-thumb="${esc(p.id)}" alt="Extra photo ${i + 1}"></button>`).join('')}</div><p class="fine">Claude also reads extra photos taken right after the 3 guided ones, while the phone still knows which way it faces.</p>` : ''}
     ${left || s.extra?.length ? '' : '<div class="row"><button class="quiet grow" data-do="more">Add more photos</button></div>'}`;
 }
 async function thumbs() {
