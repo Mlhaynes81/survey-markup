@@ -194,8 +194,18 @@ export async function readZip(file) {
 export const CLAUDE_PAGE = 'https://claude.ai/artifact/4jY1CskpuUqfM5Eb9AmVsD'; // private to its owner until they share it. Phones with the Claude app open it there
 export const inClaude = () => !!window.claude?.use;
 export const copyLink = async () => { try { await navigator.clipboard.writeText(CLAUDE_PAGE); return 'Link copied. Paste it in Chrome or Safari.'; } catch { return 'Open this in Chrome or Safari: ' + CLAUDE_PAGE; } };
-export const canShare = f => { try { return !inClaude() && !!navigator.canShare?.({ files: [new File([f.blob], f.name, { type: f.blob.type })] }); } catch { return false; } };
+export const phone = window.Phone || null; // only in the installed Android app: saves files and opens other apps (android/Main.java)
+const base64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+let saved = null; // the last file saved, so sharing it does not save it twice
+async function savePhone(f) { // a piece at a time, so a job with many photos does not fill the phone's memory
+  const bad = () => Object.assign(new Error('not saved'), { say: 'It was not saved. The phone may be out of space.' }), size = 3 * 2 ** 19; if (!phone.start(f.name, f.blob.type || 'application/octet-stream')) throw bad();
+  for (let at = 0; at < f.blob.size; at += size) if (!phone.add(await base64(f.blob.slice(at, at + size)))) throw bad();
+  if (!phone.finish()) throw bad(); saved = f;
+}
+export const canShare = f => { try { return !!phone || !inClaude() && !!navigator.canShare?.({ files: [new File([f.blob], f.name, { type: f.blob.type })] }); } catch { return false; } };
+export async function shareFile(f) { if (phone) { if (saved !== f) await savePhone(f); return void phone.share(); } await navigator.share({ files: [new File([f.blob], f.name, { type: f.blob.type })] }); }
 export async function saveFile(f) {
+  if (phone) return savePhone(f);
   if (inClaude()) {
     const d = await window.claude.use('downloads'); if (!d) throw Object.assign(new Error('no downloads'), { say: 'Files cannot be saved here. Open this page in Chrome or Safari and try again.' });
     try { return await d.save({ filename: f.name, data: f.blob }); } catch (e) { throw Object.assign(e, { say: { declined: 'It was not saved.', rate_limited: 'A save is already open. Finish that one first.', host_unavailable: 'The Claude app cannot save files. Open this page in Chrome or Safari and try again.' }[e.code] }); }

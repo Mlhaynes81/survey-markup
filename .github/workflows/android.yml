@@ -1,0 +1,42 @@
+# Builds the Android app and tries it on a simulated phone in airplane mode. Started by hand, or by a push to android-build.
+# The build is not signed here: the private key stays on the owner's computer.
+name: Android app
+on:
+  push: { branches: [android-build] } # builds a trial before it goes live
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Leave empty to build. Or name a release, to check its signed app instead.
+        default: ''
+permissions:
+  contents: read
+jobs:
+  build:
+    if: inputs.release == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash android/build.sh
+      - uses: actions/upload-artifact@v7
+        with: { name: app, path: android/out/unsigned.apk, retention-days: 7 }
+      - run: bash android/emulator.sh android/out/test.apk
+      - run: npm install --no-save --no-audit --no-fund ws@8 && cp android/test.mjs test.mjs && export PATH="$ANDROID_HOME/platform-tools:$PATH" && node test.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: test, path: 'shots/*', retention-days: 7 }
+  signed:
+    if: inputs.release != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ inputs.release }}' }
+        run: gh release download "$TAG" -p '*.apk' -O signed.apk && "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs signed.apk && "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c 4 signed.apk
+      - run: bash android/emulator.sh signed.apk
+      - run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"; mkdir -p shots; adb shell am start -W -n io.github.mlhaynes81.surveymarkup/.Main; sleep 12; adb exec-out screencap -p > shots/signed.png
+          adb shell pidof io.github.mlhaynes81.surveymarkup; adb logcat -d | grep -E "FATAL EXCEPTION" && exit 1 || echo "Opened with no crash"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: signed, path: 'shots/*', retention-days: 7 }

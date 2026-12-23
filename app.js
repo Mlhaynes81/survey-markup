@@ -2,7 +2,7 @@ import * as store from './store.js';
 import { openPdf, sheetOf, drawSheet, sheetScale, PlanView } from './plan.js';
 import { LAYERS, SPOTS, FIELDS, layerOf, typeOf, iconSvg, drawMark, drawLabel, markDistance } from './layers.js';
 import { Cam, Aim, SHOTS, ORDER, TILT, TURN, onScreen, wrap, screenAngle, shrink, uprightTurn, sharpness, BLURRY, lensOf } from './camera.js';
-import { buildPdf, buildZip, readZip, saveFile, canShare, inClaude, copyLink, CLAUDE_PAGE } from './export.js';
+import { buildPdf, buildZip, readZip, saveFile, shareFile, canShare, inClaude, copyLink, phone, CLAUDE_PAGE } from './export.js';
 import { finder } from './finder.js';
 import { reader } from './find.js';
 
@@ -339,7 +339,7 @@ let shoot = null;
 // keys: the guided photos to take. then: stay open afterwards for as many extra photos as the person wants
 async function openCamera(spot, keys, then = false) {
   shoot = { spot, keys, i: 0, zero: null, busy: true, then, extra: !keys.length, had: spot.extra?.length || 0 }; show('camera'); $('camOff').hidden = $('shutter').disabled = true; $('shutter').hidden = $('camOther').hidden = false;
-  if (window.CloseWatcher) { shoot.back = new CloseWatcher(); shoot.back.onclose = closeCamera; } // the phone's Back button leaves the camera, not the app
+  if (window.CloseWatcher && !phone) { shoot.back = new CloseWatcher(); shoot.back.onclose = closeCamera; } // the phone's Back button leaves the camera, not the app
   aim.start(aiming); recall.set('open', { job: S.job.id, spot: spot.id }); step(); saveNow();
   if (permissions()) { recall.set('asking', Date.now()); const p = await Promise.race([permissions(), new Promise(ok => setTimeout(ok, 1500))]); try { await p?.request?.(['camera', 'motion']); } catch {} } // saying yes reloads the page
   const mine = shoot;
@@ -351,7 +351,7 @@ function cameraOff(e) {
   const inApp = !!window.claude?.use;
   $('camWhy').textContent = e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'No camera was found here. You can still take each photo with the phone\'s own camera.'
     : inApp ? 'The camera is not available here. If this is open inside the Claude app, open it in Chrome or Safari instead. You can also take each photo with the phone\'s own camera.'
-    : 'The camera is blocked. Allow it for this page in your browser settings, or take each photo with the phone\'s own camera.';
+    : phone ? 'The camera is blocked. Allow it for Survey markup in the phone\'s settings, or take each photo with the phone\'s own camera.' : 'The camera is blocked. Allow it for this page in your browser settings, or take each photo with the phone\'s own camera.';
   $('camOff').hidden = false; $('shutter').hidden = $('camOther').hidden = true;
 }
 const needZero = () => !shoot.extra && shoot.zero == null && shoot.keys[shoot.i] !== 'C' && aim.live && $('camOff').hidden;
@@ -451,13 +451,14 @@ async function make(kind) {
     dialog(`<h2>Ready</h2>${about}<div class="row"><button class="big" data-do="save">Save</button>${canShare(file) ? '<button class="quiet grow" data-do="share">Share</button>' : ''}<button class="quiet grow" data-do="back">Back</button></div><p id="saved" class="fine" role="status"></p>`, {
       back: () => exportSheet(),
       save: async () => { try { await saveFile(file); const p = $('saved'); if (p) p.textContent = 'Saved.'; } catch (e) { const p = $('saved'); if (p) p.textContent = e.say || 'It was not saved. Try again.'; } },
-      share: async () => { try { await navigator.share({ files: [new File([file.blob], file.name, { type: file.blob.type })] }); } catch (e) { if (e.name !== 'AbortError') { const p = $('saved'); if (p) p.textContent = 'Sharing did not work here. Use Save.'; } } },
+      share: async () => { try { await shareFile(file); } catch (e) { if (e.name !== 'AbortError') { const p = $('saved'); if (p) p.textContent = 'Sharing did not work here. Use Save.'; } } },
     });
   } catch (e) { console.error(e); dialog(`<h2>That did not work</h2><p>${esc(e.message || 'The file could not be made.')}</p><div class="row"><button class="quiet grow" data-do="back">Back</button></div>`, { back: () => exportSheet() }); }
 }
 
 // The phone copy cannot reach Claude, and no web page can put a file into another one. So: save the job, open the Claude page, pick the file there.
 function toClaude() {
+  const s = F.unready(); if (s) return dialog(`<h2>Add the room for spot ${s.n}</h2><p>The app needs the room outline or the columns, and the ceiling height, to place what Claude finds. You can add them now without a signal.</p><div class="row"><button class="big" data-do="add">Add them now</button><button class="quiet" data-do="skip">Export anyway</button></div>`, { add: () => { closeDialog(); S.tab = 'photos'; S.spot = s; F.begin(s, toClaude); }, skip: () => make('claude') });
   if (S.job.spots.some(s => Object.keys(s.shots).length)) return make('claude');
   dialog(`<h2>Take photos first</h2><p>Claude marks up the plan from the 3 photos at each spot, and this job has none yet.</p><div class="row"><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog });
 }
@@ -467,14 +468,17 @@ function handOver(file, about) {
   dialog(`<h2>Export to Claude</h2>${about}<ol class="steps"><li>Save the job file on this phone.</li><li>Open Claude and tap <b>Open a job from your phone</b>.</li><li>Pick the file. Claude reads the photos, and you check each thing it found.</li></ol>
     <div class="row"><button class="big" id="hSave" data-do="save">Save the job file</button><a class="btn quiet" id="hOpen" href="${CLAUDE_PAGE}" target="_blank" rel="noopener">Open Claude</a></div>
     <p id="saved" class="fine" role="status">${navigator.onLine ? '' : 'No signal right now. Save the file, then open Claude when you have one.'}</p>
-    <div class="row">${canShare(file) ? '<button class="quiet grow" data-do="share">Save another way</button>' : ''}<button class="quiet grow" data-do="copy">Copy the link</button><button class="quiet grow" data-do="back">Back</button></div>`, {
-    back: () => exportSheet(), copy: async () => tell(await copyLink()),
+    <div class="row">${canShare(file) ? '<button class="quiet grow" data-do="share">Share the file</button>' : ''}<button class="quiet grow" data-do="copy">${phone ? 'Open in Chrome' : 'Copy the link'}</button><button class="quiet grow" data-do="back">Back</button></div>`, {
+    back: () => exportSheet(), copy: async () => { if (phone) phone.open(CLAUDE_PAGE, 'com.android.chrome'); else tell(await copyLink()); },
     save: async () => { try { await saveFile(file); tell(`Look for it in your downloads.${navigator.onLine ? '' : ' Open Claude when you have a signal.'}`); done(); } catch (e) { console.error(e); tell('It was not saved. Try again.'); } },
-    share: async () => { try { await navigator.share({ files: [new File([file.blob], file.name, { type: file.blob.type })] }); done(); } catch (e) { if (e.name !== 'AbortError') tell('That did not work here. Use Save the job file.'); } },
+    share: async () => { try { await shareFile(file); done(); } catch (e) { if (e.name !== 'AbortError') tell('That did not work here. Use Save the job file.'); } },
   });
 }
 
 // ---------- start ----------
+window.goBack = () => { // the Android app's Back button. False: nothing left to go back from
+  if ($('sheet').open) closeDialog(); else if (shoot) $('camClose').click(); else if (!$('pages').hidden) $('pagesBack').click(); else if (S.job) { if (F.setup) F.acts.fCancel(); else if (S.checking) F.acts.fClose(); else showJobs(); } else return false; return true;
+};
 if (inClaude()) { // on the Claude page, most people arrive with a job from the phone app
   const [fresh, saved] = ['pick', 'openZip'].map(id => document.querySelector(`label[for=${id}]`)); saved.className = 'big'; saved.textContent = 'Open a job from your phone'; fresh.className = 'plain'; fresh.before(saved);
   $('intro').textContent = 'Open a job from the phone app. Claude finds what\'s overhead in the photos, and the app places it on the plan.';
@@ -484,7 +488,8 @@ if (inClaude()) { // on the Claude page, most people arrive with a job from the 
   const last = recall.get('open');
   if (last?.job && await store.getJob(last.job)) { await openJob(last.job); const s = S.job?.spots.find(s => s.id === last.spot); if (s) { S.spot = s; refresh(); reveal(s); if (Date.now() - recall.get('asking') < 120000) toast('If you just allowed the camera, tap "Take 3 photos" again.', 6000); } recall.set('asking', null); }
   else await showJobs();
-  if ('serviceWorker' in navigator && window.top === window && (location.protocol === 'https:' || new URLSearchParams(location.search).has('offline'))) navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { $('signal').textContent = 'The app itself opens without a signal.'; }).catch(() => {});
+  if (phone) $('signal').textContent = 'This app works without a signal. Only Claude\'s photo reading needs one.';
+  else if ('serviceWorker' in navigator && window.top === window && (location.protocol === 'https:' || new URLSearchParams(location.search).has('offline'))) navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { $('signal').textContent = 'The app itself opens without a signal.'; }).catch(() => {});
   else if (window.claude?.use) $('signal').textContent = 'This version needs a signal to open, so load it before you go on site.';
 })();
 
