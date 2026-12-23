@@ -32,7 +32,7 @@ const HINTS = {
 };
 const names = kind => LAYERS.flatMap(l => l.types.filter(t => t.kind === kind && l.id + '.' + t.id !== 'structure.column').map(t => `  ${l.id}.${t.id}: ${t.name}${HINTS[l.id + '.' + t.id] ? ` (${HINTS[l.id + '.' + t.id]})` : ''}`)).join('\n');
 
-export const firstPrompt = views => `You are helping a fire sprinkler designer survey what is overhead in a building. You are looking at one phone photo, tilted up toward the ceiling.
+export const firstPrompt = views => `You are helping a fire sprinkler designer survey what is overhead in a building. You are looking at one phone photo, taken at any angle.
 
 You get ${views.length} pictures of that same photo. Picture 1 is the whole photo.${views.length > 1 ? ` Pictures 2 to ${views.length} are closer views of parts of it, left to right and then down, overlapping a little.` : ''}
 Picture sizes in pixels, width x height: ${views.map((v, i) => `${i + 1}: ${v.tw} x ${v.th}`).join(', ')}.
@@ -69,7 +69,7 @@ const num = v => typeof v === 'number' && isFinite(v), pair = p => Array.isArray
 const KNOWN = new Map(LAYERS.flatMap(l => l.types.map(t => [l.id + '.' + t.id, t.kind])));
 // When Claude uses a name that is not on the list, or puts a thing in the wrong list, keep the thing and say so. Never lose it.
 const ALIKE = [[/smoke|carbon/, 'alarm.smoke'], [/heat det/, 'alarm.heat'], [/horn|strobe/, 'alarm.horn'], [/pull/, 'alarm.pull'], [/sprinkler|\bhead/, 'sprinkler.head'], [/\bfan/, 'mech.fan'], [/diffuser|grill|register|\bvent/, 'mech.diffuser']], REST = { symbol: 'other.item', line: 'other.line', area: 'other.area' };
-function nameFor(what, kind) { // [name this app has, what to tell the person]
+export function nameFor(what, kind) { // [name this app has, what to tell the person]
   const w = String(what ?? '').toLowerCase().trim(); if (!w || w === 'structure.column') return null; if (KNOWN.get(w) === kind) return [w, ''];
   const like = kind === 'symbol' && ALIKE.find(([r]) => r.test(w.replace(/[._-]+/g, ' ')))?.[1]; return like ? [like, ''] : [REST[kind], 'Claude called it: ' + w.slice(0, 40)];
 }

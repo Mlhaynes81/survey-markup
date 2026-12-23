@@ -9,8 +9,8 @@ const job = { name: 'Test Office', file: 'Test Office.pdf', pageIndex: 0, pages:
 if (process.argv[2] === 'file') process.exit();
 let failed = 0; const check = (w, ok, m = '') => { console.log(ok ? 'PASS' : 'FAIL', w, m); if (!ok) failed++; };
 for (let i = 0; i < 40; i++) { try { sh('mkdir -p /sdcard/Download'); break; } catch { await wait(1500); } } // storage comes up a little after the phone does adb('push', 'Test Survey Photos.zip', '/sdcard/Download/Test Survey Photos.zip'); sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/Test%20Survey%20Photos.zip"'); adb('reverse', 'tcp:4173', 'tcp:4173'); sh('echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'); sh('am set-debug-app --persistent com.android.chrome');
-for (const page of ['before', 'after']) {
-  sh('am force-stop com.android.chrome'); sh(`am start -W -a android.intent.action.VIEW -d http://localhost:4173/${page}/ com.android.chrome`); await wait(5000); await press(/^(Use without an account|No thanks|Got it)/, 2); await wait(800); shot(`${page} 1 page`);
+for (const page of ['after']) {
+  sh('am force-stop com.android.chrome'); sh(`am start -W -a android.intent.action.VIEW -d http://localhost:4173/${page}/ com.android.chrome`); await wait(5000); for (let i = 0; i < 8 && !nodes().some(n => /Open a saved job/.test(n.said)); i++) { await press(/^(Use without an account|No thanks|Got it|Accept|Not now|Skip)/, 2); await wait(1200); } shot(`${page} 1 page`);
   const b = await press(/Open a saved job/); await wait(2500); shot(`${page} 2 picker`); const file = await press(/Test Survey Photos\.zip/, 6); check(`${page}: the picker shows the job file`, !!b && !!file, file ? (file.on ? 'can be picked' : 'grayed out') : nodes().map(n => n.said).filter(s => s.length > 4).slice(0, 14).join(' / '));
   await wait(4000); shot(`${page} 3 opened`); check(`${page}: the job opens`, nodes().some(n => /Test Office/.test(n.said)));
 }

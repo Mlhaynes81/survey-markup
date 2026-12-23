@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Survey markup</title>
-<meta name="claude:search" content="A phone app for marking up a building plan on site. Load a PDF plan, tap where you are standing, and take three guided photos at that spot: straight, 45 degrees left and 45 degrees right. Claude finds items in the photos and the app works out where they go on the plan, for the person to confirm. Mark sprinkler piping, fire alarm devices, structure, ducts, refrigeration lines, conduit and other obstructions on separate layers, then export the layers you choose to PDF. A black, white and bright pink field tool, also known as a site survey or plan markup app.">
+<meta name="claude:search" content="A phone app for marking up a building plan on site. Load a PDF plan, type the ceiling height, tap where you are standing and take photos in any direction. Claude finds items in the photos and compares the photos from every spot, and the app works out where things go on the plan, for the person to confirm. Mark sprinkler piping, fire alarm devices, structure, ducts, refrigeration lines, conduit and other obstructions on separate layers, then export the layers you choose to PDF. A black, white and bright pink field tool, also known as a site survey or plan markup app.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#14191d">
 <link rel="manifest" href="manifest.webmanifest">
@@ -28,7 +28,7 @@
       <path d="M40 48H320" stroke="#7d9bff" stroke-width="5" fill="none"/><path d="M88 48V160M256 48V160" stroke="#7d9bff" stroke-width="2.500" fill="none"/>
     </svg>
     <h1>Survey markup</h1>
-    <p id="intro">Load a plan, tap where you're standing, and take 3 photos. The app finds what's overhead and places it on the plan.</p>
+    <p id="intro">Load a plan, tap where you're standing, and take photos. Claude finds what's overhead, and the app places it on the plan.</p>
     <label class="big" for="pick">New job from a PDF</label>
     <input id="pick" type="file" accept="application/pdf,.pdf" class="gone">
     <label class="plain" for="openZip">Open a saved job</label>
@@ -65,7 +65,6 @@
 
 <main id="camera" class="screen" hidden>
   <video id="video" playsinline muted autoplay></video>
-  <canvas id="guide" aria-hidden="true"></canvas>
   <div class="camTop"><b id="shotName"></b><span id="shotHint" role="status"></span></div>
   <div id="camOff" class="camOff" hidden>
     <p id="camWhy"></p>

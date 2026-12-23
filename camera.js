@@ -1,6 +1,6 @@
 // The phone's camera and its motion sensors.
 // The compass is never used: on one survey it read the same wall as 93, 144 and 210 degrees.
-// Turning is measured from the straight photo instead, which only needs the gyroscope.
+// Turning is measured from the first photo at a spot instead, which only needs the gyroscope. The person never has to aim: the angles are noted silently.
 
 export const SHOTS = { // in the order they are taken; turn is degrees right of straight
   C: { name: 'Straight', turn: 0,   file: '1 Straight' },
@@ -8,13 +8,15 @@ export const SHOTS = { // in the order they are taken; turn is degrees right of 
   R: { name: 'Right',    turn: 45,  file: '3 Right 45' },
 };
 export const ORDER = ['C', 'L', 'R'];
-// The photos at a spot that can be placed on the plan: the 3 guided ones, and any extra whose direction the phone recorded
+// All photos at a spot, in one list. Older jobs also have the 3 guided ones, under C, L and R.
 export const shotOf = (s, k) => k[0] === 'x' ? s.extra?.find(p => 'x' + p.id === k) : s.shots[k];
-export const aimed = p => p.tilt != null && p.turn != null;
-export const keysOf = s => [...ORDER.filter(k => s.shots[k]), ...(s.extra || []).filter(aimed).map(p => 'x' + p.id)];
-export const nameOf = (s, k) => k[0] === 'x' ? 'Extra ' + ((s.extra || []).findIndex(p => 'x' + p.id === k) + 1) : SHOTS[k].name;
-export const TILT = { best: 35, slack: 5 };  // 30 to 40 degrees up, from the coverage test
-export const TURN = { slack: 6 };
+export const aimed = p => p.tilt != null && p.turn != null; // the phone recorded its angles by itself
+export const keysOf = s => [...ORDER.filter(k => s.shots[k]), ...(s.extra || []).map(p => 'x' + p.id)];
+export const nameOf = (s, k) => 'Photo ' + (keysOf(s).indexOf(k) + 1);
+export const faced = s => s.faced ?? Object.keys(s.shots).length > 0; // the person said which way the first photo faces
+export const setOf = (s, k) => k[0] !== 'x' ? 'guided' : aimed(shotOf(s, k)) ? shotOf(s, k).set || 'guided' : 'alone ' + k; // photos taken in one go
+// Which way each photo faces on the sheet, for the ones that are known: worked out from the photos, or from the person's arrow
+export const waysOf = s => { const keys = keysOf(s); return keys.map(k => s.ways?.[k] ?? (faced(s) && setOf(s, k) === setOf(s, keys[0]) ? s.dir + (shotOf(s, k).turn ?? SHOTS[k]?.turn ?? 0) : null)).filter(v => v != null); };
 
 const RAD = Math.PI / 180;
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
@@ -29,12 +31,6 @@ export function matrixOf(alpha, beta, gamma) {
 export function aimOf(R, screenAngle = 0) {
   const f = [-R[0][2], -R[1][2], -R[2][2]], s = screenAngle * RAD, ux = R[2][0] * Math.cos(s) - R[2][1] * Math.sin(s), uy = R[2][0] * Math.sin(s) + R[2][1] * Math.cos(s);
   return { tilt: Math.asin(Math.max(-1, Math.min(1, f[2]))) / RAD, heading: Math.atan2(f[0], f[1]) / RAD, roll: Math.atan2(ux, uy) / RAD };
-}
-// Where a direction in the room shows up on the screen, as offsets in units of the focal length (x right, y down)
-export function onScreen(R, heading, tilt, screenAngle = 0) {
-  const h = heading * RAD, t = tilt * RAD, T = [Math.cos(t) * Math.sin(h), Math.cos(t) * Math.cos(h), Math.sin(t)], d = [0, 1, 2].map(i => R[0][i] * T[0] + R[1][i] * T[1] + R[2][i] * T[2]);
-  const s = screenAngle * RAD, x = d[0] * Math.cos(s) - d[1] * Math.sin(s), y = d[0] * Math.sin(s) + d[1] * Math.cos(s), z = -d[2];
-  return { x: x / Math.max(z, .05), y: -y / Math.max(z, .05), front: z > .05 };
 }
 export const wrap = d => ((d + 540) % 360) - 180;
 export const screenAngle = () => screen.orientation?.angle ?? window.orientation ?? 0;

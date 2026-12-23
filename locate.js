@@ -27,9 +27,10 @@ const unpack = (q, job) => ({
   cam: [job.cam[0] + q[0], job.cam[1] + q[1]], H: job.H + q[3], top: q[5],
   views: job.photos.map((p, i) => viewOf({ head: p.head + q[2] + q[P0 + 1 + 3 * i], tilt: p.tilt + q[P0 + 3 * i], roll: p.roll + q[P0 + 2 + 3 * i], w: p.w, h: p.h, f: p.f * Math.exp(q[4]) })),
 });
-const spreadOf = job => [job.sdCam ?? 1.2, job.sdCam ?? 1.2, job.sdHead ?? 12, job.sdH ?? .5, job.sdF ?? .04, 1, ...job.photos.flatMap(p => p.guess ? [18, 25, 8] : [1.5, 2, 1.5])];
+const spreadOf = job => [job.sdCam ?? 1.2, job.sdCam ?? 1.2, job.sdHead ?? 12, job.sdH ?? .5, job.sdF ?? .04, 1, ...job.photos.flatMap(p => p.guess ? [p.sdTilt ?? 18, p.sdTurn ?? 25, 8] : [1.5, 2, 1.5])];
 
 const K = 1000; // photo distances are counted as if the long side were 1000 pixels
+const NOISE = 9; // how well a point is usually read from a photo, on that scale
 const scaled = (p, V) => { const L = Math.max(V.w, V.h); return [p[0] * V.w / L * K, p[1] * V.h / L * K]; };
 function offLine(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1; return ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / n; }
 
@@ -37,11 +38,15 @@ function offLine(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], n = Math.h
 function gather(job) {
   const out = [], add = (kind, i, data) => out.push({ kind, i, data });
   job.photos.forEach((p, i) => { if (job.room) { (p.corners || []).forEach(d => add('corner', i, d)); (p.edges || []).forEach(d => add('edge', i, d)); } if (job.columns?.length) (p.columns || []).forEach(d => add('column', i, d)); });
+  (job.marks || []).forEach((m, k) => out.push({ kind: 'mark', i: m.i, data: m.uv, k })); // things already placed from other spots
   return out;
 }
 // How far a seen thing is from where known thing k should appear, or null if k cannot be in that photo
 function missOf(o, k, s, known) {
   const V = s.views[o.i], see = q => scaled(q, V), at = (p, z) => project(V, [p[0] - s.cam[0], p[1] - s.cam[1], z]);
+  if (o.kind === 'mark') { // m: { p: [x, y], drop: feet below the ceiling, sd: how sure in feet }
+    const k0 = known.marks[k], m = at(k0.p, s.H - k0.drop); if (!m) return null; const a = see(m), b = see(o.data), far = Math.hypot(k0.p[0] - s.cam[0], k0.p[1] - s.cam[1], s.H - k0.drop), loose = Math.hypot(1, k0.sd / Math.max(far, 1) * V.f / Math.max(V.w, V.h) * K / NOISE); return [(a[0] - b[0]) / loose, (a[1] - b[1]) / loose];
+  }
   if (o.kind === 'corner') { const m = at(known.corners[k], s.H); if (!m) return null; const a = see(m), b = see(o.data); return [a[0] - b[0], a[1] - b[1]]; }
   if (o.kind === 'column') { // { top: [u, v] or null, foot: [u, v] } where foot is any lower point on the column
     const c = known.columns[k], lo = at(c, -2.5), hi = at(c, s.H + s.top); if (!lo || !hi) return null; const A = see(lo), B = see(hi), r = [offLine(see(o.data.foot), A, B)];
@@ -55,11 +60,10 @@ function missOf(o, k, s, known) {
 const sizeOf = r => Math.sqrt(r.reduce((a, b) => a + b * b, 0) / r.length);
 // Best one-to-one pairing of seen and known things, nearest first
 function pair(obs, s, known, gate) {
-  const all = []; obs.forEach((o, n) => { const list = o.kind === 'column' ? known.columns : known.corners; for (let k = 0; k < list.length; k++) { const r = missOf(o, k, s, known); if (r) { const m = sizeOf(r); if (m < gate) all.push({ n, k, m }); } } });
-  all.sort((a, b) => a.m - b.m); const picks = new Map(), taken = new Set(); for (const c of all) { const o = obs[c.n], own = o.kind + o.i + '>' + c.k; if (picks.has(c.n) || (o.kind !== 'edge' && taken.has(own))) continue; picks.set(c.n, c.k); taken.add(own); } return picks;
+  const all = []; obs.forEach((o, n) => { if (o.kind === 'mark') { const r = missOf(o, o.k, s, known), m = r && sizeOf(r); if (r && m < gate * 1.6) all.push({ n, k: o.k, m }); return; } const list = o.kind === 'column' ? known.columns : known.corners; for (let k = 0; k < list.length; k++) { const r = missOf(o, k, s, known); if (r) { const m = sizeOf(r); if (m < gate) all.push({ n, k, m }); } } });
+  all.sort((a, b) => a.m - b.m); const picks = new Map(), taken = new Set(); for (const c of all) { const o = obs[c.n], own = o.kind + o.i + '>' + c.k; if (picks.has(c.n) || (o.kind !== 'edge' && o.kind !== 'mark' && taken.has(own))) continue; picks.set(c.n, c.k); taken.add(own); } return picks;
 }
 
-const NOISE = 9; // how well a point is usually read from a photo, on the 1000 pixel scale
 const soft = r => { const a = Math.abs(r) / NOISE; return a < 2 ? r / NOISE : Math.sign(r) * Math.sqrt(4 * a - 4); }; // one bad reading must not drag the answer
 function refine(q, obs, picks, known, job, spread) {
   const residuals = q => { const s = unpack(q, job), r = q.map((v, i) => v / spread[i]); for (const [n, k] of picks) { const m = missOf(obs[n], k, s, known), want = obs[n].kind === 'column' ? (obs[n].data.top ? 3 : 1) : 2; r.push(...(m ? m.map(soft) : Array(want).fill(12))); } return r; };
@@ -81,25 +85,25 @@ function eliminate(M) { // solves in place, last columns become the answer
           room: { x0, y0, x1, y1 } or null, columns: [[x, y]], sdCam, sdHead, sdH, sdF }
    guess: true means the phone gave no angles for that photo. */
 export function lock(job) {
-  const spread = spreadOf(job), blank = spread.map(() => 0), obs = gather(job), known = { corners: job.room ? corners(job.room) : [], walls: job.room ? walls(job.room) : [], columns: (job.columns || []).filter(c => Math.hypot(c[0] - job.cam[0], c[1] - job.cam[1]) < 80) };
+  const spread = spreadOf(job), blank = spread.map(() => 0), obs = gather(job), known = { corners: job.room ? corners(job.room) : [], walls: job.room ? walls(job.room) : [], columns: (job.columns || []).filter(c => Math.hypot(c[0] - job.cam[0], c[1] - job.cam[1]) < 80), marks: job.marks || [] };
   // Columns repeat and rooms are square, so try many facings and small shifts first, and keep the few that explain the photos best
-  const tries = [], CAP = 70, shifts = obs.length ? [[0, 0], [1.3, 0], [-1.3, 0], [0, 1.3], [0, -1.3]] : [[0, 0]], reach = obs.length ? 32 : 0;
+  const tries = [], CAP = 70, shifts = obs.length ? [[0, 0], [1.3, 0], [-1.3, 0], [0, 1.3], [0, -1.3]] : [[0, 0]], reach = obs.length ? job.reach ?? 32 : 0;
   for (let t = -reach; t <= reach; t += 2) for (const [dx, dy] of shifts) {
     const q = blank.slice(); q[0] = dx; q[1] = dy; q[2] = t; const s = unpack(q, job); let cost = (dx / spread[0]) ** 2 + (dy / spread[1]) ** 2 + (t / spread[2]) ** 2;
-    for (const o of obs) { let m = CAP; const n = o.kind === 'column' ? known.columns.length : 4; for (let k = 0; k < n; k++) { const r = missOf(o, k, s, known); if (r) m = Math.min(m, sizeOf(r)); } cost += (m / 22) ** 2; }
+    for (const o of obs) { let m = CAP; const n = o.kind === 'mark' ? o.k + 1 : o.kind === 'column' ? known.columns.length : 4; for (let k = o.kind === 'mark' ? o.k : 0; k < n; k++) { const r = missOf(o, k, s, known); if (r) m = Math.min(m, sizeOf(r)); } cost += (m / 22) ** 2; }
     tries.push({ q, cost });
   }
-  tries.sort((a, b) => a.cost - b.cost); const starts = []; for (const t of tries) { if (starts.length >= 5) break; if (starts.every(u => Math.abs(u.q[2] - t.q[2]) > 3)) starts.push(t); }
+  tries.sort((a, b) => a.cost - b.cost); const starts = []; for (const t of tries) { if (starts.length >= 5) break; if (starts.every(u => Math.abs(wrap(u.q[2] - t.q[2])) > 3)) starts.push(t); }
   const ends = starts.map(({ q }) => {
     let picks, fit; for (const gate of [130, 70, 42]) { picks = pair(obs, unpack(q, job), known, gate); fit = refine(q, obs, picks, known, job, spread); q = fit.q; }
     return { ...fit, picks, cost: fit.cost + 11 * (obs.length - picks.size) };
   }).sort((a, b) => a.cost - b.cost);
-  const best = ends[0], rival = ends.find(e => Math.hypot(e.q[0] - best.q[0], e.q[1] - best.q[1]) > 1.5 || Math.abs(e.q[2] - best.q[2]) > 4);
+  const best = ends[0], rival = ends.find(e => Math.hypot(e.q[0] - best.q[0], e.q[1] - best.q[1]) > 1.5 || Math.abs(wrap(e.q[2] - best.q[2])) > 4);
   // How sure: the usual least squares error estimate
   const n = blank.length, M = best.J.map((a, i) => [...best.J.map(b => a.reduce((s, v, k) => s + v * b[k], 0)), ...blank.map((_, j) => +(i === j))]), ok = eliminate(M), S = ok ? M.map(r => r.slice(n)) : blank.map((_, i) => blank.map((_, j) => i === j ? spread[i] ** 2 : 0));
-  const s = unpack(best.q, job), used = { corner: 0, edge: 0, column: 0 }; for (const k of best.picks.keys()) used[obs[k].kind]++;
+  const s = unpack(best.q, job), used = { corner: 0, edge: 0, column: 0, mark: 0 }; for (const k of best.picks.keys()) used[obs[k].kind]++;
   const miss = best.r.slice(n), rms = miss.length ? NOISE * Math.sqrt(miss.reduce((a, b) => a + b * b, 0) / miss.length) : null;
-  return { ...s, q: best.q, S, job, used, seen: obs.length, pairs: [...best.picks].map(([n, k]) => ({ ...obs[n], to: obs[n].kind === 'column' ? known.columns[k] : obs[n].kind === 'corner' ? known.corners[k] : known.walls[k] })), rms, unsure: !!rival && rival.cost - best.cost < 7, moved: Math.hypot(best.q[0], best.q[1]), turned: best.q[2], sdCam: Math.sqrt((S[0][0] + S[1][1]) / 2), sdHead: Math.sqrt(S[2][2]), sdH: Math.sqrt(S[3][3]) };
+  return { ...s, q: best.q, S, job, used, seen: obs.length, pairs: [...best.picks].map(([n, k]) => ({ ...obs[n], to: obs[n].kind === 'column' ? known.columns[k] : obs[n].kind === 'corner' ? known.corners[k] : obs[n].kind === 'mark' ? known.marks[k].p : known.walls[k] })), rms, unsure: !!rival && rival.cost - best.cost < 7, moved: Math.hypot(best.q[0], best.q[1]), turned: best.q[2], sdCam: Math.sqrt((S[0][0] + S[1][1]) / 2), sdHead: Math.sqrt(S[2][2]), sdH: Math.sqrt(S[3][3]) };
 }
 
 // Follow a photo point until it meets the first surface: a wall of the room, or the ceiling
@@ -117,14 +121,4 @@ export function place(s, i, uv, { room = s.job.room, below = 0, read = NOISE } =
   for (let a = 0; a < G.length; a++) for (let b = 0; b < G.length; b++) { vx += G[a][0] * s.S[a][b] * G[b][0]; vy += G[a][1] * s.S[a][b] * G[b][1]; }
   for (const [du, dv] of [[read / K * L / V.w, 0], [0, read / K * L / V.h]]) { const m = meet(s, room, i, [uv[0] + du, uv[1] + dv], below); if (m) { vx += (m.x - p.x) ** 2; vy += (m.y - p.y) ** 2; } }
   return { ...p, give: Math.sqrt(Math.max(vx, 0) + Math.max(vy, 0)) };
-}
-
-/* Two spots looking at the same thing pin it down without knowing its height.
-   a, b: { s: lock result, i: photo, uv }. Returns the place, its height above the first lens, and how closely the two sight lines pass. */
-export function cross(a, b) {
-  const da = rayOf(a.s.views[a.i], a.uv), db = rayOf(b.s.views[b.i], b.uv), na = Math.hypot(...da), nb = Math.hypot(...db), u = da.map(v => v / na), v = db.map(x => x / nb);
-  const w = [a.s.cam[0] - b.s.cam[0], a.s.cam[1] - b.s.cam[1], b.s.H - a.s.H], c = dot(u, v), D = 1 - c * c; if (D < .03) return null; // nearly the same line of sight: no fix (w[2] allows for the lens being held at different heights)
-  const p = dot(u, w), q = dot(v, w), t = (c * q - p) / D, r = (q - c * p) / D; if (t < .5 || r < .5) return null;
-  const A = [a.s.cam[0] + u[0] * t, a.s.cam[1] + u[1] * t, u[2] * t], B = [b.s.cam[0] + v[0] * r, b.s.cam[1] + v[1] * r, v[2] * r + a.s.H - b.s.H], one = 1.1 * RAD;
-  return { x: (A[0] + B[0]) / 2, y: (A[1] + B[1]) / 2, z: (A[2] + B[2]) / 2, gap: Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]), give: Math.hypot((t * one + a.s.sdCam) / Math.sqrt(D), (r * one + b.s.sdCam) / Math.sqrt(D)) / 1.6, angle: Math.acos(Math.min(1, Math.abs(c))) / RAD };
 }

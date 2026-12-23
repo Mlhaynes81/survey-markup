@@ -1,7 +1,8 @@
 // Makes the files that leave the phone: the marked-up PDF and a ZIP with the full-size photos.
 import { loadScript } from './plan.js';
-import { LAYERS, SPOTS, layerOf, typeOf, shapeOf, shapeBox, symbolHalf, labelSize, labelOf, labelAt, detailsOf } from './layers.js';
-import { SHOTS, ORDER, shrink } from './camera.js';
+import { LAYERS, SPOTS, INFO, layerOf, typeOf, shapeOf, shapeBox, symbolHalf, labelSize, labelOf, labelAt, detailsOf } from './layers.js';
+import { SHOTS, ORDER, shrink, keysOf, faced, waysOf } from './camera.js';
+import { showFeet } from './suggest.js';
 
 const LIB = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
 const SRI = 'sha512-z8IYLHO8bTgFqj+yrPyIJnzBDf7DDhWwiEsk4sY+Oe6J2M+WQequeGS7qioI5vT6rXgVRb4K1UVQC5ER7MKzKQ==';
@@ -71,7 +72,7 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
 
   const order = { area: 0, line: 1, symbol: 2 };
   for (const m of [...marks].sort((a, b) => order[typeOf(a).kind] - order[typeOf(b).kind])) {
-    const L = layerOf(m.layer), t = typeOf(m), C = rgbOf(L.color), col = C.map(num).join(' '), words = [...detailsOf(m), t.kind === 'symbol' ? '' : m.inferred ? 'Assumed' : 'Seen', m.note, m.from && `Found in photos and confirmed by hand. ${m.from.where}. ${m.from.moved ? 'Moved by hand' : `Within about ${m.from.give} ft`}`].filter(Boolean).join('. '), w = (t.w || 1.6) * unit, dash = m.inferred ? [8 * unit, 5 * unit].map(v => +num(v)) : null;
+    const L = layerOf(m.layer), t = typeOf(m), C = rgbOf(L.color), col = C.map(num).join(' '), words = [...detailsOf(m), t.kind === 'symbol' ? '' : m.inferred ? 'Assumed' : 'Seen', m.auto?.length && 'From the job details: ' + m.auto.map(k => ({ size: 'size', head: 'sprinkler type' })[k] || k).join(' and '), m.note, m.from && `Found in photos and confirmed by hand. ${m.from.where}. ${m.from.moved ? 'Moved by hand' : `Within about ${m.from.give} ft`}`].filter(Boolean).join('. '), w = (t.w || 1.6) * unit, dash = m.inferred ? [8 * unit, 5 * unit].map(v => +num(v)) : null;
     const info = { subject: t.name, text: words, C, ...(t.kind !== 'symbol' && { BS: { W: +num(w), S: dash ? 'D' : 'S', ...(dash && { D: dash }) } }) }, d = dash ? `[${dash.join(' ')}] 0 d ` : '';
     if (t.kind === 'symbol') { const h = symbolHalf(unit), s = shapeOf(m), b = shapeBox(s); upright(L, 'Stamp', ...m.pts[0], [(b[0] - .15) * h, (-b[3] - .15) * h, (b[2] + .15) * h, (-b[1] + .15) * h], shapeOps(s, h, L.color, bold), { ...info, Name: 'SM' + t.id }); }
     else {
@@ -86,9 +87,9 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
   }
   for (const s of spots) {
     const r = 8.5 * unit, reach = 27 * unit, col = rgbOf(SPOTS.color).map(num).join(' '), at = (deg, d) => `${num(d * Math.sin(deg * Math.PI / 180))} ${num(d * Math.cos(deg * Math.PI / 180))}`, no = String(s.n), z = r * (no.length > 2 ? .9 : 1.2);
-    let o = `q /G0 gs ${col} rg `; for (const k of ORDER) if (s.shots[k]) { const c = s.dir + (s.shots[k].turn ?? SHOTS[k].turn); o += `0 0 m ${[-20, -10, 0, 10, 20].map(i => at(c + i, reach) + ' l').join(' ')} h f `; }
-    o += `Q q ${col} RG ${num(1.4 * unit)} w 0 0 m ${at(s.dir, reach)} l S ${num(1.8 * unit)} w 1 1 1 rg ${circle(0, 0, r)} b BT /F1 ${num(z)} Tf ${col} rg ${num(-bold.widthOfTextAtSize(no, z) / 2)} ${num(-z * .36)} Td ${bold.encodeText(no)} Tj ET Q`;
-    upright(SPOTS, 'Stamp', s.x, s.y, [-reach - 1, -reach - 1, reach + 1, reach + 1], o, { subject: `Photo spot ${s.n}`, text: `${many(Object.keys(s.shots).length, 'photo')}${s.extra?.length ? ` and ${s.extra.length} extra` : ''}, facing ${s.dir} degrees clockwise from the top of the sheet`, C: rgbOf(SPOTS.color), Name: 'SMspot', res: { ...fonts, ExtGState: { G0: { ca: .4 } } } });
+    let o = `q /G0 gs ${col} rg `; for (const c of waysOf(s)) o += `0 0 m ${[-20, -10, 0, 10, 20].map(i => at(c + i, reach) + ' l').join(' ')} h f `;
+    o += `Q q ${col} RG ${num(1.8 * unit)} w 1 1 1 rg ${circle(0, 0, r)} b BT /F1 ${num(z)} Tf ${col} rg ${num(-bold.widthOfTextAtSize(no, z) / 2)} ${num(-z * .36)} Td ${bold.encodeText(no)} Tj ET Q`;
+    upright(SPOTS, 'Stamp', s.x, s.y, [-reach - 1, -reach - 1, reach + 1, reach + 1], o, { subject: `Photo spot ${s.n}`, text: `${many(keysOf(s).length, 'photo')}${waysOf(s).length ? `, facing ${waysOf(s).map(w => Math.round((w % 360 + 360) % 360)).join(', ')} degrees clockwise from the top of the sheet` : ''}`, C: rgbOf(SPOTS.color), Name: 'SMspot', res: { ...fonts, ExtGState: { G0: { ca: .4 } } } });
   }
 
   if (legend && used.length) legendPages();
@@ -100,9 +101,11 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
   function legendPages() {
     const ink = rgb(.08, .1, .11), soft = rgb(.36, .4, .43); let p, y; const fresh = first => { p = doc.addPage([792, 612]); y = 566; p.drawText(first ? 'Survey legend' : 'Survey legend, continued', { x: 40, y, size: 20, font: bold, color: ink }); y -= 18; if (first) { p.drawText(plain.clean(`${job.name}. Exported ${new Date().toLocaleDateString(undefined, { dateStyle: 'long' })}.`).slice(0, 130), { x: 40, y, size: 10, font: plain, color: soft }); y -= 14; } y -= 8; };
     const room = h => { if (y - h < 40) fresh(false); }; fresh(true);
+    const typed = [job.ceil && `Ceiling or deck height: ${showFeet(job.ceil)}`, ...Object.keys(INFO).map(k => job.info?.[k] && `${INFO[k][0]}: ${job.info[k]}`)].filter(Boolean);
     const wrapText = (s, size, width) => { const out = []; let line = ''; for (const w of plain.clean(s).split(' ')) { const t = line ? line + ' ' + w : w; if (plain.widthOfTextAtSize(t, size) > width && line) { out.push(line); line = w; } else line = t; } return [...out, line]; };
     const stamp = (ops, x, yy) => { const L = window.PDFLib, key = p.node.newXObject('S', ctx.register(ctx.flateStream(ops, { Type: 'XObject', Subtype: 'Form', BBox: [-40, -40, 40, 40], Resources: { ...fonts, ExtGState: { G0: { CA: .45, ca: .45 }, G1: { ca: .14 } } } }))); p.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(1, 0, 0, 1, x, yy), L.drawObject(key), L.popGraphicsState()); };
-    if (spots.length) { room(40); const c = rgbOf(SPOTS.color).map(num).join(' '); stamp(`q ${c} RG 1.200 w 0 -5 m 0 13 l S 1 1 1 rg 1.600 w ${circle(0, -5, 6.5)} b Q`, 58, y - 8); p.drawText(`Photo spots (${spots.length})`, { x: 86, y: y - 8, size: 12, font: bold, color: ink }); p.drawText('The line shows which way the straight photo faces. Shaded wedges are the photos taken.', { x: 86, y: y - 21, size: 9.5, font: plain, color: soft }); y -= 40; }
+    if (typed.length) { p.drawText('Job details, typed in by hand', { x: 40, y: y - 8, size: 11, font: bold, color: ink }); y -= 22; for (const s of wrapText(typed.join('.  ') + '.', 9.5, 712)) { room(13); p.drawText(s, { x: 40, y, size: 9.5, font: plain, color: soft }); y -= 12; } y -= 8; }
+    if (spots.length) { room(40); const c = rgbOf(SPOTS.color).map(num).join(' '); stamp(`q ${c} RG 1 1 1 rg 1.600 w ${circle(0, -5, 6.5)} b Q`, 58, y - 8); p.drawText(`Photo spots (${spots.length})`, { x: 86, y: y - 8, size: 12, font: bold, color: ink }); p.drawText('Shaded wedges show which way the photos face.', { x: 86, y: y - 21, size: 9.5, font: plain, color: soft }); y -= 40; }
     for (const l of LAYERS.filter(l => marks.some(m => m.layer === l.id))) {
       room(92); const [r, g, b] = rgbOf(l.color); p.drawRectangle({ x: 40, y: y - 15, width: 712, height: 19, color: rgb(r, g, b) }); p.drawText(l.name, { x: 47, y: y - 10, size: 11.5, font: bold, color: rgb(1, 1, 1) }); y -= 26;
       for (const t of l.types) {
@@ -129,11 +132,11 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
     }
   }
   async function extraPage(s, list, from) { // six to a page
-    const p = doc.addPage([1224, 792]), ink = rgb(.08, .1, .11), soft = rgb(.36, .4, .43); p.drawText(`Spot ${s.n}, extra photos`, { x: 36, y: 742, size: 26, font: bold, color: ink }); p.drawText(plain.clean(job.name).slice(0, 110), { x: 36, y: 722, size: 12, font: plain, color: soft });
+    const p = doc.addPage([1224, 792]), ink = rgb(.08, .1, .11), soft = rgb(.36, .4, .43); p.drawText(`Spot ${s.n}, photos`, { x: 36, y: 742, size: 26, font: bold, color: ink }); p.drawText(plain.clean(job.name).slice(0, 110), { x: 36, y: 722, size: 12, font: plain, color: soft });
     for (const [n, shot] of list.entries()) {
       const x = 36 + n % 3 * 388, top = 702 - Math.floor(n / 3) * 334, blob = await get('p/' + shot.id); if (!blob) { p.drawText('No photo', { x, y: top - 20, size: 12, font: plain, color: soft }); continue; }
       const small = await shrink(blob, 1400, shot.turn90), im = await doc.embedJpg(await small.blob.arrayBuffer()), f = Math.min(376 / im.width, 300 / im.height); p.drawImage(im, { x, y: top - im.height * f, width: im.width * f, height: im.height * f });
-      p.drawText(plain.clean(`Extra ${from + n + 1}, ${new Date(shot.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`), { x, y: top - im.height * f - 14, size: 10, font: plain, color: soft });
+      p.drawText(plain.clean(`Photo ${Object.keys(s.shots).length + from + n + 1}, ${new Date(shot.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`), { x, y: top - im.height * f - 14, size: 10, font: plain, color: soft });
     }
   }
   // Keep one sheet of a set, its drawing layers included, and drop everything only the other sheets used
@@ -164,12 +167,12 @@ export async function zip(files) { // [{name, blob, at}] stored as they are: pho
 }
 
 export async function buildZip(job, { get, say }) {
-  const files = [{ name: safeName(job.file.replace(/\.pdf$/i, '')) + '.pdf', blob: await get('plan') }], rows = [['File', 'Spot', 'Photo', 'Inches from left', 'Inches from top', 'Facing (degrees clockwise from top of sheet)', 'Turned from straight (degrees, right is positive)', 'Tilted up (degrees)', 'Taken']];
-  let lost = 0; const data = structuredClone(job); delete data.hidden; delete data.last;
-  for (const s of data.spots) for (const [shot, fileAs, label] of [...ORDER.filter(k => s.shots[k]).map(k => [s.shots[k], SHOTS[k].file, SHOTS[k].name]), ...(s.extra || []).map((p, i) => [p, `Extra ${String(i + 1).padStart(2, '0')}`, `Extra ${i + 1}`])]) {
+  const files = [{ name: safeName(job.file.replace(/\.pdf$/i, '')) + '.pdf', blob: await get('plan') }], rows = [['File', 'Spot', 'Photo', 'Inches from left', 'Inches from top', 'Facing (degrees clockwise from top of sheet)', 'Turned from the first photo (degrees, right is positive)', 'Tilted up (degrees)', 'Taken']];
+  let lost = 0; const data = structuredClone(job); delete data.hidden; delete data.last; for (const s of data.spots) delete s.ways;
+  for (const s of data.spots) for (const [shot, fileAs, label] of [...ORDER.filter(k => s.shots[k]).map(k => [s.shots[k], SHOTS[k].file, SHOTS[k].name]), ...(s.extra || []).map((p, i) => [p, `Photo ${String(Object.keys(s.shots).length + i + 1).padStart(2, '0')}`, `Photo ${Object.keys(s.shots).length + i + 1}`])]) {
     say(`Adding photos from spot ${s.n}…`); const blob = await get('p/' + shot.id); if (!blob) { lost++; continue; }
     shot.file = `Photos/Spot ${String(s.n).padStart(2, '0')} ${fileAs}.${/png/.test(blob.type) ? 'png' : /hei[cf]/.test(blob.type) ? 'heic' : 'jpg'}`; files.push({ name: shot.file, blob, at: shot.at });
-    rows.push([shot.file, s.n, label, (s.x / 72).toFixed(2), (s.y / 72).toFixed(2), s.dir, shot.turn ?? '', shot.tilt ?? '', new Date(shot.at).toLocaleString()]);
+    rows.push([shot.file, s.n, label, (s.x / 72).toFixed(2), (s.y / 72).toFixed(2), faced(s) ? s.dir : "", shot.turn ?? '', shot.tilt ?? '', new Date(shot.at).toLocaleString()]);
   }
   data.about = 'Positions are in points (72 per inch) from the top left of the sheet as viewed. dir is degrees clockwise from the top of the sheet.';
   const cell = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; };

@@ -63,6 +63,20 @@ export const LAYERS = [
   ] },
 ];
 
+// Typed in once for a job. Optional, and used to fill in the marks they belong to.
+export const INFO = {
+  type:   ['Sprinkler type', 'Pendent', ['Pendent', 'Upright', 'Sidewall', 'Concealed pendent', 'Recessed pendent', 'Dry pendent', 'Dry sidewall']],
+  finish: ['Finish', 'Chrome', ['Brass', 'Chrome', 'White', 'Black', 'Bronze', 'Stainless steel']],
+  k:      ['K-factor', '5.6', ['2.8', '4.2', '5.6', '8.0', '11.2', '14.0', '16.8', '22.4', '25.2', '28.0']],
+  maker:  ['Manufacturer', '', ['Reliable', 'Tyco', 'Viking', 'Victaulic', 'Globe', 'Senju']],
+  model:  ['Make / model', ''],
+  branch: ['Branch line size', '1-1/4"', ['1"', '1-1/4"', '1-1/2"', '2"', '2-1/2"']],
+  main:   ['Main size', '3"', ['2"', '2-1/2"', '3"', '4"', '6"', '8"']],
+};
+export const headText = i => [i.type, i.finish, i.k && 'K' + String(i.k).replace(/^k\s*-?\s*/i, ''), [i.maker, i.model].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+// What the job details fill in for one kind of mark
+export const filled = (info, layer, type) => { const i = info || {}, head = headText(i); return layer !== 'sprinkler' ? {} : Object.fromEntries(Object.entries({ main: { size: i.main }, branch: { size: i.branch, head }, head: { head } }[type] || {}).filter(([, v]) => v)); };
+
 export const SPOTS = { id: 'spots', name: 'Photo spots', color: '#c9106f' };
 
 export const layerOf = id => id === 'spots' ? SPOTS : LAYERS.find(l => l.id === id);

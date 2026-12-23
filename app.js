@@ -1,7 +1,8 @@
 import * as store from './store.js';
 import { openPdf, sheetOf, drawSheet, sheetScale, PlanView } from './plan.js';
-import { LAYERS, SPOTS, FIELDS, layerOf, typeOf, iconSvg, drawMark, drawLabel, markDistance } from './layers.js';
-import { Cam, Aim, SHOTS, ORDER, TILT, TURN, onScreen, wrap, screenAngle, shrink, uprightTurn, sharpness, BLURRY, lensOf } from './camera.js';
+import { LAYERS, SPOTS, FIELDS, INFO, filled, layerOf, typeOf, iconSvg, drawMark, drawLabel, markDistance } from './layers.js';
+import { Cam, Aim, wrap, shrink, uprightTurn, sharpness, BLURRY, lensOf, keysOf, shotOf, nameOf, faced, waysOf } from './camera.js';
+import { parseFeet, showFeet, heightAt } from './suggest.js';
 import { buildPdf, buildZip, readZip, saveFile, shareFile, canShare, inClaude, copyLink, phone, CLAUDE_PAGE } from './export.js';
 import { finder } from './finder.js';
 import { reader } from './find.js';
@@ -56,7 +57,7 @@ async function startJob(file) {
     const page = await doc.getPage(index + 1), now = Date.now();
     const job = { id: uid(), name: file.name.replace(/\.pdf$/i, ''), file: file.name, pageIndex: index, pages: doc.numPages, sheet: sheetOf(page), spots: [], marks: [], hidden: [], next: 1, created: now, updated: now };
     await store.putFile(job.id + '/plan', new Blob([file], { type: 'application/pdf' })); await store.putJob(job); store.keepStorage();
-    await openJob(job.id, page);
+    await openJob(job.id, page); details();
   } catch (e) { console.error(e); show('jobs'); notice(e.message || 'That PDF could not be opened.'); }
 }
 
@@ -136,19 +137,18 @@ const RAD = Math.PI / 180;
 function drawSpot(g, s, v) {
   const [x, y] = [s.x * v.k + v.x, s.y * v.k + v.y], on = s === S.spot && S.tab === 'photos', r = on ? 13 : Math.min(12, Math.max(8, 9 * unit() * v.k + 4)), reach = on ? 58 : r * 2.7;
   g.save();
-  for (const key of ORDER) {
-    const shot = s.shots[key], a = (s.dir + (shot?.turn ?? SHOTS[key].turn) - 90) * RAD; if (!shot && !on) continue;
-    g.beginPath(); g.moveTo(x, y); g.arc(x, y, reach, a - 20 * RAD, a + 20 * RAD); g.closePath();
-    g.globalAlpha = shot ? .42 : .13; g.fillStyle = SPOTS.color; g.fill(); g.globalAlpha = 1; g.strokeStyle = SPOTS.color; g.lineWidth = 1; g.setLineDash(shot ? [] : [4, 4]); g.stroke();
+  for (const way of waysOf(s)) {
+    const a = (way - 90) * RAD; g.beginPath(); g.moveTo(x, y); g.arc(x, y, reach, a - 20 * RAD, a + 20 * RAD); g.closePath();
+    g.globalAlpha = .3; g.fillStyle = SPOTS.color; g.fill(); g.globalAlpha = 1; g.strokeStyle = SPOTS.color; g.lineWidth = 1; g.stroke();
   }
-  g.setLineDash([]);
-  if (on) {
+  if (on) { // the arrow is optional: faint until the person uses it
+    if (!faced(s)) { g.globalAlpha = .55; g.setLineDash([5, 5]); }
     const a = (s.dir - 90) * RAD, [hx, hy] = [x + 82 * Math.cos(a), y + 82 * Math.sin(a)];
     g.strokeStyle = SPOTS.color; g.lineWidth = 3; g.beginPath(); g.moveTo(x, y); g.lineTo(hx, hy); g.stroke();
     g.translate(hx, hy); g.rotate(a); g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 17, 0, 7); g.fill(); g.stroke();
-    g.fillStyle = SPOTS.color; g.beginPath(); g.moveTo(9, 0); g.lineTo(-5, -8); g.lineTo(-5, 8); g.fill(); g.rotate(-a); g.translate(-hx, -hy);
+    g.fillStyle = SPOTS.color; g.beginPath(); g.moveTo(9, 0); g.lineTo(-5, -8); g.lineTo(-5, 8); g.fill(); g.rotate(-a); g.translate(-hx, -hy); g.globalAlpha = 1; g.setLineDash([]);
   }
-  const full = Object.keys(s.shots).length === 3;
+  const full = photosAt(s) > 0;
   g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = full ? SPOTS.color : '#fff'; g.fill(); g.lineWidth = 2.5; g.strokeStyle = SPOTS.color; g.stroke();
   g.fillStyle = full ? '#fff' : SPOTS.color; g.font = `800 ${Math.round(r * (s.n > 99 ? .85 : 1.1))}px Arial, Helvetica, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.n, x, y + .5);
   g.restore();
@@ -170,10 +170,10 @@ const view = new PlanView($('cv'), {
   grab(sx, sy, v) {
     if (!S.job) return null; const mine = F.grab(sx, sy); if (mine !== undefined) return mine; const near = (x, y, r) => { const [a, b] = v.toScreen(x, y); return Math.hypot(a - sx, b - sy) < r; };
     if (S.tab === 'photos' && S.spot && !off('spots')) {
-      const s = S.spot, a = (s.dir - 90) * RAD, tip = [s.x + 82 * Math.cos(a) / v.k, s.y + 82 * Math.sin(a) / v.k], before = [s.x, s.y, s.dir];
-      const end = no => { if (no) { [s.x, s.y, s.dir] = before; S.past.pop(); } changed(); };
-      if (near(...tip, 30)) return { at: tip, begin: remember, end, move(x, y) { const d = Math.atan2(x - s.x, s.y - y) / RAD, snap = Math.round(d / 45) * 45; s.dir = (Math.round(Math.abs(d - snap) < 5 ? snap : d) + 360) % 360; } };
-      if (near(s.x, s.y, 28)) return { at: before.slice(0, 2), begin: remember, end, lens: () => [s.x, s.y], move(x, y) { s.x = x; s.y = y; } };
+      const s = S.spot, a = (s.dir - 90) * RAD, tip = [s.x + 82 * Math.cos(a) / v.k, s.y + 82 * Math.sin(a) / v.k], before = [s.x, s.y, s.dir, s.faced, s.ways];
+      const end = no => { if (no) { [s.x, s.y, s.dir, s.faced, s.ways] = before; S.past.pop(); } changed(); };
+      if (near(...tip, 30)) return { at: tip, begin: remember, end, move(x, y) { s.faced = true; delete s.ways; const d = Math.atan2(x - s.x, s.y - y) / RAD, snap = Math.round(d / 45) * 45; s.dir = (Math.round(Math.abs(d - snap) < 5 ? snap : d) + 360) % 360; } };
+      if (near(s.x, s.y, 28)) return { at: before.slice(0, 2), begin: remember, end, lens: () => [s.x, s.y], move(x, y) { s.x = x; s.y = y; delete s.ways; } };
     }
     const m = S.draft || (S.tab === 'mark' ? S.mark : null);
     if (m) {
@@ -202,7 +202,7 @@ function tapSpot(x, y, sx, sy) {
   else {
     remember();
     if (S.spot && !photosAt(S.spot)) Object.assign(S.spot, { x, y }); // still choosing the place
-    else { S.spot = { id: uid(), n: S.job.next++, x, y, dir: S.job.spots.at(-1)?.dir ?? 0, shots: {}, at: Date.now() }; S.job.spots.push(S.spot); }
+    else { S.spot = { id: uid(), n: S.job.next++, x, y, dir: 0, faced: false, shots: {}, extra: [], at: Date.now() }; S.job.spots.push(S.spot); }
     save();
   }
   refresh(); reveal(S.spot);
@@ -217,7 +217,7 @@ function tapMark(x, y, sx, sy) {
     m.pts.push(squared(m.pts.at(-1), x, y)); return refresh();
   }
   if (S.tool) {
-    const t = layerOf(S.layer).types.find(t => t.id === S.tool), m = { id: uid(), layer: S.layer, type: S.tool, pts: [[x, y]], ...t.start };
+    const t = layerOf(S.layer).types.find(t => t.id === S.tool), m = { id: uid(), layer: S.layer, type: S.tool, pts: [[x, y]], ...t.start, ...typed(S.layer, S.tool) };
     S.mark = null; if (t.kind !== 'symbol') { S.draft = m; return refresh(); }
     remember(); S.job.marks.push(m); S.mark = m; changed(); return reveal({ x, y }, 60);
   }
@@ -247,14 +247,11 @@ function panel() {
 
 function photoPanel() {
   const s = S.spot, j = S.job;
-  if (!s) return `<p class="lead">Tap the plan where you're standing.</p><p class="fine">${j.spots.length ? `${many(j.spots.length, 'spot')} and ${many(photosIn(j), 'photo')} so far.` : 'Beside a column is best, because columns are drawn on the plan.'}</p>${F.idlePart()}`;
-  const have = ORDER.filter(k => s.shots[k]), left = 3 - have.length;
-  return `<div class="row"><b class="lead grow">Spot ${s.n}${left ? '' : ' is done'}</b><button data-do="spotDelete" class="danger">Delete</button><button data-do="spotDone" class="quiet">Close</button></div>
-    <p>${left === 3 ? "Drag the arrow to point the way you're facing. Drag the number to fine-tune the place." : left ? `${many(left, 'photo')} still to take.` : 'Tap the plan for the next spot.'}</p>
-    ${have.length ? `<div class="three">${['L', 'C', 'R'].map(k => `<button data-do="${s.shots[k] ? 'look' : 'one'}" data-arg="${k}">${s.shots[k] ? `<img data-thumb="${esc(s.shots[k].id)}" alt="${SHOTS[k].name} photo">` : wedge(SHOTS[k].turn)}${SHOTS[k].name}</button>`).join('')}</div>` : ''}
-    ${left ? `<div class="row"><button class="big" data-do="shoot">${left === 3 ? 'Take 3 photos' : left === 1 ? 'Take the last photo' : 'Take the other 2 photos'}</button></div>` : ''}${F.spotPart(s)}
-    ${s.extra?.length ? `<div class="strip" role="group" aria-label="Extra photos">${left ? '' : '<button data-do="more" class="add">Add more</button>'}${s.extra.map((p, i) => `<button data-do="look" data-arg="x${i}"><img data-thumb="${esc(p.id)}" alt="Extra photo ${i + 1}"></button>`).join('')}</div><p class="fine">Claude also reads extra photos taken right after the 3 guided ones, while the phone still knows which way it faces.</p>` : ''}
-    ${left || s.extra?.length ? '' : '<div class="row"><button class="quiet grow" data-do="more">Add more photos</button></div>'}`;
+  if (!s) return `<p class="lead">Tap the plan where you're standing.</p><p class="fine">${j.spots.length ? `${many(j.spots.length, 'spot')} and ${many(photosIn(j), 'photo')} so far. Two or more spots per room place things best.` : 'Then take photos of everything overhead.'}</p>${F.idlePart()}<div class="row"><button class="quiet grow" data-do="info">${j.ceil ? `Job details: ${showFeet(j.ceil)} ceiling` : '<span class="need">Enter the ceiling height</span>'}</button></div>`;
+  const keys = keysOf(s);
+  return `<div class="row"><b class="lead grow">Spot ${s.n}</b><button data-do="spotDelete" class="danger">Delete</button><button data-do="spotDone" class="quiet">${keys.length ? 'Done' : 'Close'}</button></div>
+    ${keys.length ? `<div class="strip" role="group" aria-label="Photos"><button data-do="shoot" class="add">Take more</button>${keys.map(k => `<button data-do="look" data-arg="${k}"><img data-thumb="${esc(shotOf(s, k).id)}" alt="${nameOf(s, k)}"></button>`).join('')}</div>`
+      : `<div class="row"><button class="big" data-do="shoot">Take photos</button></div><p class="fine">Drag the number to fine-tune where you stand. The arrow is optional: point it the way your first photo will face.</p>`}${F.spotPart(s)}`;
 }
 async function thumbs() {
   for (const img of $('panel').querySelectorAll('[data-thumb]')) { const id = img.dataset.thumb; if (!urls.has(id)) { const b = await store.getFile(`${S.job.id}/t/${id}`); if (b) urls.set(id, URL.createObjectURL(b)); } if (urls.has(id)) img.src = urls.get(id); }
@@ -287,9 +284,8 @@ const acts = {
     const s = S.spot, n = photosAt(s), go = () => { remember(); S.job.spots = S.job.spots.filter(x => x !== s); S.spot = null; changed(); toast(`Spot ${s.n} deleted. Undo brings it back.`); };
     n ? dialog(`<h2>Delete spot ${s.n}?</h2><p>Its ${many(n, 'photo')} will be deleted too.</p><div class="row"><button class="quiet grow" data-do="no">Keep it</button><button class="quiet danger grow" data-do="yes">Delete</button></div>`, { no: closeDialog, yes: () => { closeDialog(); go(); } }) : go();
   },
-  shoot() { openCamera(S.spot, ORDER.filter(k => !S.spot.shots[k]), true); },
-  more() { openCamera(S.spot, [], true); },
-  one(k) { openCamera(S.spot, [k]); },
+  shoot() { const s = S.spot; if (heightAt(S.job, s)) openCamera(s); else details(() => { S.spot = s; openCamera(s); }); },
+  info() { details(); },
   look(k) { lookAt(S.spot, k); },
   layer(id) { S.layer = id; S.tool = null; S.mark = null; if (off(id)) { S.job.hidden = S.job.hidden.filter(h => h !== id); save(); toast(`${layerOf(id).name} layer is on again.`); } refresh(); },
   tool(id) { S.tool = id || null; S.mark = null; refresh(); },
@@ -307,7 +303,7 @@ $('panel').addEventListener('focusin', e => { if (e.target.dataset?.field) untyp
 $('panel').addEventListener('input', e => {
   const k = e.target.dataset?.field, m = S.mark; if (!k || !m) return;
   if (untyped) { S.past.push(untyped); untyped = null; $('undo').disabled = false; }
-  const v = e.target.value.trim(); if (v) m[k] = v; else delete m[k];
+  const v = e.target.value.trim(); if (v) m[k] = v; else delete m[k]; if (m.auto) m.auto = m.auto.filter(a => a !== k); // typed for this mark, so the job details no longer change it
   if (k !== 'note') { S.job.last ??= {}; (S.job.last[m.layer + '.' + m.type] ??= {})[k] = v; }
   save(); view.paint();
 });
@@ -322,15 +318,31 @@ $('sheet').onclick = e => { if (e.target === $('sheet')) return closeDialog(); c
 $('sheet').onchange = e => { if (!flip(e)) doing.change?.(e); };
 
 async function lookAt(spot, k) {
-  const n = k[0] === 'x' ? +k.slice(1) : -1, shot = n < 0 ? spot.shots[k] : spot.extra?.[n]; if (!shot) return; const name = n < 0 ? SHOTS[k].name.toLowerCase() : `extra photo ${n + 1}`, blob = await store.getFile(`${S.job.id}/p/${shot.id}`); if (!blob) return toast('That photo is missing from this device.');
-  const pic = shot.turn90 ? (await shrink(blob, 4000, shot.turn90, .9)).blob : blob, url = URL.createObjectURL(pic);
-  const facts = [new Date(shot.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), shot.tilt != null && `tilted ${Math.round(shot.tilt)}° up`, n < 0 && k !== 'C' && shot.turn != null && `turned ${Math.abs(Math.round(shot.turn))}° ${shot.turn < 0 ? 'left' : 'right'}`, `${shot.w} × ${shot.h}`].filter(Boolean).join(', ');
-  dialog(`<img src="${url}" alt="Spot ${spot.n}, ${name}"><p><b>Spot ${spot.n}, ${name}</b><br><span class="fine" style="color:#b9c3c9">${esc(facts)}</span></p><div class="row">${n < 0 ? '<button class="quiet grow" data-do="retake">Retake</button>' : '<button class="quiet danger grow" data-do="drop">Delete</button>'}<button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog, retake() { closeDialog(); openCamera(spot, [k]); }, drop() { closeDialog(); remember(); spot.extra = spot.extra.filter(p => p !== shot); changed(); toast('Photo deleted. Undo brings it back.'); } }, 'photo');
+  const shot = shotOf(spot, k); if (!shot) return; const name = nameOf(spot, k), blob = await store.getFile(`${S.job.id}/p/${shot.id}`); if (!blob) return toast('That photo is missing from this device.');
+  const pic = shot.turn90 ? (await shrink(blob, 4000, shot.turn90, .9)).blob : blob, url = URL.createObjectURL(pic), facts = `${new Date(shot.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}, ${shot.w} × ${shot.h}`;
+  dialog(`<img src="${url}" alt="Spot ${spot.n}, ${name}"><p><b>Spot ${spot.n}, ${name.toLowerCase()}</b><br><span class="fine" style="color:#b9c3c9">${esc(facts)}</span></p><div class="row"><button class="quiet danger grow" data-do="drop">Delete</button><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog, drop() { closeDialog(); remember(); if (k[0] === 'x') spot.extra = spot.extra.filter(p => p !== shot); else delete spot.shots[k]; if (spot.found) delete spot.found[k]; delete spot.ways; changed(); toast('Photo deleted. Undo brings it back.'); } }, 'photo');
   $('sheet').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
 }
 
+// ---------- job details ----------
+// The ceiling height is needed to place anything. The rest is optional and fills in the sprinkler marks.
+const typed = (layer, type) => { const v = filled(S.job.info, layer, type), k = Object.keys(v); return k.length ? { ...v, auto: k } : {}; };
+function details(then) {
+  const j = S.job, i = j.info || {}, box = k => `<label>${INFO[k][0]}<input id="d-${k}" value="${esc(i[k])}" placeholder="${INFO[k][1] ? 'e.g. ' + esc(INFO[k][1]) : ''}" autocomplete="off" ${INFO[k][2] ? `list="l-${k}"` : ''}>${INFO[k][2] ? `<datalist id="l-${k}">${INFO[k][2].map(v => `<option value="${esc(v)}">`).join('')}</datalist>` : ''}</label>`;
+  dialog(`<h2>Job details</h2><div class="fields"><label class="wide">Ceiling or deck height (required)<input id="d-ceil" value="${j.ceil ? esc(showFeet(j.ceil)) : ''}" placeholder="e.g. 9'-0&quot;" autocomplete="off"></label></div>
+    <details class="more" ${Object.values(i).some(Boolean) ? 'open' : ''}><summary>Sprinkler and pipe details (optional)</summary><div class="fields">${Object.keys(INFO).map(box).join('')}</div><p class="fine">These go on the sprinklers and pipes you add, and in the PDF. You can still change any one mark.</p></details>
+    <p id="d-wrong" class="danger" role="alert"></p><div class="row"><button class="big" data-do="save">Save</button><button class="quiet" data-do="no">Not now</button></div>`, {
+    no: closeDialog, save() {
+      const high = parseFeet($('d-ceil').value); if (!high || high < 6.5 || high > 120) { $('d-wrong').textContent = 'Type the ceiling or deck height, for example 9\'-0"'; return $('d-ceil').focus(); }
+      j.ceil = high; j.info = Object.fromEntries(Object.keys(INFO).map(k => [k, $('d-' + k).value.trim()]).filter(([, v]) => v));
+      for (const m of j.marks) if (m.auto?.length) { const v = filled(j.info, m.layer, m.type); for (const k of m.auto) if (v[k]) m[k] = v[k]; else delete m[k]; } // marks that took these details follow them
+      closeDialog(); changed(); then?.();
+    },
+  });
+}
+
 // ---------- finding items in photos ----------
-const F = finder({ S, view, esc, many, uid, refresh, changed, remember, save, toast, dialog, closeDialog, reveal: (p, pad) => reveal(p, pad), toClaude });
+const F = finder({ S, view, esc, many, uid, refresh, changed, remember, save, toast, dialog, closeDialog, reveal: (p, pad) => reveal(p, pad), toClaude, details: then => details(then), typed: (l, t) => typed(l, t) });
 
 // ---------- camera ----------
 const cam = new Cam($('video')), aim = new Aim();
@@ -338,11 +350,11 @@ let asker; const permissions = () => asker ??= window.claude?.use ? Promise.reso
 permissions();
 let shoot = null;
 
-// keys: the guided photos to take. then: stay open afterwards for as many extra photos as the person wants
-async function openCamera(spot, keys, then = false) {
-  shoot = { spot, keys, i: 0, zero: null, busy: true, then, extra: !keys.length, had: spot.extra?.length || 0 }; show('camera'); $('camOff').hidden = $('shutter').disabled = true; $('shutter').hidden = $('camOther').hidden = false;
+// As many photos as the person wants, in any direction. The phone notes its own angles in the background; nobody has to aim.
+async function openCamera(spot) {
+  shoot = { spot, set: uid(), zero: null, busy: true, had: photosAt(spot) }; show('camera'); $('camOff').hidden = $('shutter').disabled = true; $('shutter').hidden = $('camOther').hidden = false;
   if (window.CloseWatcher && !phone) { shoot.back = new CloseWatcher(); shoot.back.onclose = closeCamera; } // the phone's Back button leaves the camera, not the app
-  aim.start(aiming); recall.set('open', { job: S.job.id, spot: spot.id }); step(); saveNow();
+  aim.start(() => {}); recall.set('open', { job: S.job.id, spot: spot.id }); step(); saveNow();
   if (permissions()) { recall.set('asking', Date.now()); const p = await Promise.race([permissions(), new Promise(ok => setTimeout(ok, 1500))]); try { await p?.request?.(['camera', 'motion']); } catch {} } // saying yes reloads the page
   const mine = shoot;
   try { await cam.start(); recall.set('asking', null); if (shoot !== mine) return cam.stop(); $('shutter').disabled = shoot.busy = false; }
@@ -350,53 +362,19 @@ async function openCamera(spot, keys, then = false) {
   step();
 }
 function cameraOff(e) {
-  const inApp = !!window.claude?.use;
   $('camWhy').textContent = e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'No camera was found here. You can still take each photo with the phone\'s own camera.'
-    : inApp ? 'The camera is not available here. If this is open inside the Claude app, open it in Chrome or Safari instead. You can also take each photo with the phone\'s own camera.'
+    : inClaude() ? 'The camera is not available here. If this is open inside the Claude app, open it in Chrome or Safari instead. You can also take each photo with the phone\'s own camera.'
     : phone ? 'The camera is blocked. Allow it for Survey markup in the phone\'s settings, or take each photo with the phone\'s own camera.' : 'The camera is blocked. Allow it for this page in your browser settings, or take each photo with the phone\'s own camera.';
   $('camOff').hidden = false; $('shutter').hidden = $('camOther').hidden = true;
 }
-const needZero = () => !shoot.extra && shoot.zero == null && shoot.keys[shoot.i] !== 'C' && aim.live && $('camOff').hidden;
-
 function step() {
-  if (!shoot) return; const k = shoot.keys[shoot.i], n = shoot.spot.n, all = shoot.keys.length === 3; $('camClose').textContent = shoot.extra ? 'Done' : 'Close';
-  if (shoot.extra) { const more = (shoot.spot.extra?.length || 0) - shoot.had; $('shotName').textContent = more ? `Spot ${n}: ${many(more, 'extra photo')}` : shoot.keys.length ? `Spot ${n}: guided photos done` : `Spot ${n}: extra photos`; $('camOther').textContent = 'Other camera'; return aiming(); }
-  $('shotName').textContent = shoot.blurry ? 'That one looks blurry' : needZero() ? `Spot ${n}: face straight first` : `Spot ${n}: ${SHOTS[k].name}${k === 'C' ? '' : ' 45°'}${all ? ` (${shoot.i + 1} of 3)` : ''}`;
-  $('camOther').textContent = shoot.blurry ? 'Keep it' : 'Other camera'; aiming();
-}
-function aiming() {
-  if (!shoot || $('camera').hidden) return;
-  if (shoot.extra) { // no guide: any angle, as many as they want
-    const text = shoot.taking ? 'Hold still…' : shoot.leave ? 'Saving…' : 'Take more of anything here, at any angle, or tap Done.'; if ($('shotHint').textContent !== text) $('shotHint').textContent = text; $('shutter').classList.remove('good'); return ring(null);
-  }
-  const a = aim.read(), k = shoot.keys[shoot.i], zeroing = needZero();
-  let text, good = false, target = null;
-  if (shoot.taking) text = 'Hold still…';
-  else if (shoot.blurry) text = 'Tap the button to take it again.';
-  else if (!a) text = { C: 'Face the way the arrow points. Tilt up 35°, about a third of the way to straight up.', L: 'Turn left 45° from straight. Keep the same tilt.', R: 'Turn right 45° from straight. Keep the same tilt.' }[k];
-  else if (zeroing) { text = 'Face the way the arrow points, then tap the button.'; good = true; }
-  else {
-    const to = k === 'C' || shoot.zero == null ? a.heading : shoot.zero + SHOTS[k].turn, turn = wrap(to - a.heading), tilt = TILT.best - a.tilt; target = [to, TILT.best];
-    text = Math.abs(turn) > TURN.slack ? `Turn ${turn > 0 ? 'right' : 'left'} ${Math.round(Math.abs(turn))}°` : Math.abs(tilt) > TILT.slack ? `Tilt ${tilt > 0 ? 'up' : 'down'} ${Math.round(Math.abs(tilt))}°` : 'Good. Hold still and tap.';
-    good = text.startsWith('Good'); if (!$('camOff').hidden) { target = null; if (good) text = 'Good. Take it now.'; }
-  }
-  if ($('shotHint').textContent !== text) $('shotHint').textContent = text;
-  $('shutter').classList.toggle('good', good); if (good && !shoot.good) navigator.vibrate?.(25); shoot.good = good; ring(target, good);
-}
-function ring(target, good) { // aim the ring at the dot
-  const c = $('guide'), r = c.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2), w = Math.round(r.width * d), h = Math.round(r.height * d); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  const g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, r.width, r.height); if (!target || shoot.taking || shoot.blurry) return;
-  const cx = r.width / 2, cy = r.height / 2, f = .69 * Math.max(r.height, r.width, Math.min(r.width, r.height) * 4 / 3), p = onScreen(aim.R, target[0], target[1], screenAngle());
-  let x = p.x * f, y = p.y * f; const lx = cx - 34, ly = cy - 120, far = Math.max(Math.abs(x) / lx, Math.abs(y) / ly); if (far > 1) { x /= far; y /= far; }
-  const ink = good ? '#38d97c' : '#fff'; g.lineWidth = 7; g.strokeStyle = '#0008'; g.beginPath(); g.arc(cx, cy, 36, 0, 7); g.stroke(); g.lineWidth = 4; g.strokeStyle = ink; g.stroke();
-  if (!good && Math.hypot(x, y) > 40) { g.lineWidth = 3; g.setLineDash([3, 8]); g.beginPath(); g.moveTo(cx + 40 * x / Math.hypot(x, y), cy + 40 * y / Math.hypot(x, y)); g.lineTo(cx + x, cy + y); g.stroke(); g.setLineDash([]); }
-  g.fillStyle = good ? '#38d97c' : '#ff3d97'; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(cx + x, cy + y, 15, 0, 7); g.fill(); g.stroke();
+  if (!shoot) return; const n = photosAt(shoot.spot) - shoot.had; $('camClose').textContent = n || shoot.had ? 'Done' : 'Close';
+  $('shotName').textContent = `Spot ${shoot.spot.n}${n ? ': ' + many(n, 'photo') : ''}`;
+  $('shotHint').textContent = shoot.taking ? 'Hold still…' : shoot.leave ? 'Saving…' : n ? 'Turn and take the next one. Tap Done when you have it all.' : 'Take photos of everything overhead, in any direction. Let them overlap a little.';
 }
 
 $('shutter').onclick = async () => {
-  if (!shoot || shoot.taking || shoot.busy) return; const a = aim.read();
-  if (needZero() && !shoot.blurry) { shoot.zero = a.heading; return step(); }
-  shoot.blurry = null; shoot.taking = true; $('shutter').disabled = true; step(); const mine = shoot;
+  if (!shoot || shoot.taking || shoot.busy) return; const a = aim.read(), mine = shoot; shoot.taking = true; $('shutter').disabled = true; step();
   try { const pic = await cam.shoot(); if (shoot === mine) { navigator.vibrate?.(60); $('video').classList.add('flash'); setTimeout(() => $('video').classList.remove('flash'), 320); await keep(pic, a); } }
   catch (e) { console.error(e); toast(full(e) || 'That photo did not come out. Try again, or use the other camera.', 6000); }
   mine.taking = false; $('shutter').disabled = false; if (shoot === mine) { if (mine.leave) closeCamera(); else step(); }
@@ -406,26 +384,19 @@ $('camFile').onchange = async e => {
   try { const b = await createImageBitmap(f), pic = { blob: f, via: 'phone camera', w: b.width, h: b.height }; b.close(); await keep(pic, null); } catch (e) { console.error(e); toast(full(e) || 'That file is not a photo the app can read.', 6000); }
 };
 const full = e => e?.name === 'QuotaExceededError' && 'This phone is out of space, so the photo was not saved. Export this job, then delete old jobs.';
-$('camOther').onclick = e => { if (shoot?.blurry) { e.preventDefault(); shoot.blurry = null; next(); } };
 $('camClose').onclick = () => { if (shoot?.taking) { shoot.leave = true; $('shotHint').textContent = 'Saving…'; } else closeCamera(); }; // let a photo that was just taken finish saving
 
 async function keep(pic, a) {
-  const { spot, keys, i, extra } = shoot, k = keys[i], id = uid(), base = S.job.id;
+  const { spot, set } = shoot, id = uid(), base = S.job.id, round = n => n == null ? undefined : Math.round(n * 10) / 10;
   let turn90 = uprightTurn(a?.roll); if (turn90 % 180 && (pic.h > pic.w) !== matchMedia('(orientation: portrait)').matches) turn90 = 0; // the phone already turned it
-  if (k === 'C' && a) shoot.zero = a.heading;
-  const [small, sharp] = await Promise.all([shrink(pic.blob, 420, turn90, .75), extra ? null : sharpness(pic.blob)]);
+  if (a && shoot.zero == null) shoot.zero = a.heading;
+  const small = await shrink(pic.blob, 420, turn90, .75);
   await store.putFile(`${base}/p/${id}`, pic.blob); await store.putFile(`${base}/t/${id}`, small.blob); // the photo is safe before the job points to it
-  remember(); const round = n => n == null ? undefined : Math.round(n * 10) / 10, zero = shoot?.zero;
-  const about = { id, w: pic.w, h: pic.h, via: pic.via, type: pic.blob.type || 'image/jpeg', at: Date.now(), turn90, sharp: round(sharp), mm: await lensOf(pic.blob), tilt: round(a?.tilt), roll: round(a?.roll), turn: a && (k === 'C' || zero != null) ? round(k === 'C' ? 0 : wrap(a.heading - zero)) : undefined };
-  if (extra) { // kept for reference at this spot; the blur check runs afterwards so the next photo does not have to wait
-    (spot.extra ??= []).push(about); const n = spot.extra.length; await saveNow(); sharpness(pic.blob).then(v => { if (v != null && v < BLURRY) toast(`Extra photo ${n} looks blurry. You may want another.`, 4500); }).catch(() => {}); return shoot ? step() : refresh();
-  }
-  spot.shots[k] = about;
-  if (spot.found) delete spot.found[k]; F.fresh(); await saveNow(); // a new photo has not been read yet
-  if (!shoot) return refresh(); if (sharp != null && sharp < BLURRY) { shoot.blurry = true; return step(); }
-  next();
+  remember(); (spot.extra ??= []).push({ id, set, w: pic.w, h: pic.h, via: pic.via, type: pic.blob.type || 'image/jpeg', at: Date.now(), turn90, mm: await lensOf(pic.blob), tilt: round(a?.tilt), roll: round(a?.roll), turn: a ? round(wrap(a.heading - shoot?.zero)) : undefined }); // tilt, roll and turn are noted by the phone, not aimed by the person
+  F.fresh(); await saveNow(); const n = photosAt(spot);
+  sharpness(pic.blob).then(v => { if (v != null && v < BLURRY) toast(`Photo ${n} looks blurry. You may want another.`, 4500); }).catch(() => {}); // checked afterwards, so the next photo does not have to wait
+  if (shoot) step(); else refresh();
 }
-function next() { if (++shoot.i < shoot.keys.length) return step(); if (shoot.then) { shoot.extra = true; navigator.vibrate?.([40, 60, 40]); return step(); } closeCamera(); }
 function closeCamera() { const s = shoot?.spot; if (s && photosAt(s)) toast(`Spot ${s.n}: ${many(photosAt(s), 'photo')} saved.`); shoot?.back?.destroy(); shoot = null; cam.stop(); aim.stop(); show('plan'); recall.set('open', { job: S.job.id }); refresh(); if (S.spot) reveal(S.spot); else requestAnimationFrame(() => view.resize()); }
 addEventListener('visibilitychange', async () => { // phones switch the camera off when you leave the app
   if (document.visibilityState !== 'visible' || !shoot || !$('camOff').hidden || cam.track?.readyState === 'live') return;
@@ -460,9 +431,9 @@ async function make(kind) {
 
 // The phone copy cannot reach Claude, and no web page can put a file into another one. So: save the job, open the Claude page, pick the file there.
 function toClaude() {
-  const s = F.unready(); if (s) return dialog(`<h2>Add the room for spot ${s.n}</h2><p>The app needs the room outline or the columns, and the ceiling height, to place what Claude finds. You can add them now without a signal.</p><div class="row"><button class="big" data-do="add">Add them now</button><button class="quiet" data-do="skip">Export anyway</button></div>`, { add: () => { closeDialog(); S.tab = 'photos'; S.spot = s; F.begin(s, toClaude); }, skip: () => make('claude') });
-  if (S.job.spots.some(s => Object.keys(s.shots).length)) return make('claude');
-  dialog(`<h2>Take photos first</h2><p>Claude marks up the plan from the 3 photos at each spot, and this job has none yet.</p><div class="row"><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog });
+  const need = F.unready(); if (need) return dialog(`<h2>${need.title}</h2><p>${need.text} You can do it now without a signal.</p><div class="row"><button class="big" data-do="add">Do it now</button><button class="quiet" data-do="skip">Export anyway</button></div>`, { add: () => { closeDialog(); S.tab = 'photos'; F.prepare([need.spot], toClaude); }, skip: () => make('claude') });
+  if (S.job.spots.some(photosAt)) return make('claude');
+  dialog(`<h2>Take photos first</h2><p>Claude marks up the plan from the photos at each spot, and this job has none yet.</p><div class="row"><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog });
 }
 function handOver(file, about) {
   const tell = t => { const p = $('saved'); if (p) p.textContent = t; };
