@@ -71,7 +71,7 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
 
   const order = { area: 0, line: 1, symbol: 2 };
   for (const m of [...marks].sort((a, b) => order[typeOf(a).kind] - order[typeOf(b).kind])) {
-    const L = layerOf(m.layer), t = typeOf(m), C = rgbOf(L.color), col = C.map(num).join(' '), words = [...detailsOf(m), t.kind === 'symbol' ? '' : m.inferred ? 'Assumed' : 'Seen', m.note].filter(Boolean).join('. '), w = (t.w || 1.6) * unit, dash = m.inferred ? [8 * unit, 5 * unit].map(v => +num(v)) : null;
+    const L = layerOf(m.layer), t = typeOf(m), C = rgbOf(L.color), col = C.map(num).join(' '), words = [...detailsOf(m), t.kind === 'symbol' ? '' : m.inferred ? 'Assumed' : 'Seen', m.note, m.from && `Found in photos and confirmed by hand. ${m.from.where}. ${m.from.moved ? 'Moved by hand' : `Within about ${m.from.give} ft`}`].filter(Boolean).join('. '), w = (t.w || 1.6) * unit, dash = m.inferred ? [8 * unit, 5 * unit].map(v => +num(v)) : null;
     const info = { subject: t.name, text: words, C, ...(t.kind !== 'symbol' && { BS: { W: +num(w), S: dash ? 'D' : 'S', ...(dash && { D: dash }) } }) }, d = dash ? `[${dash.join(' ')}] 0 d ` : '';
     if (t.kind === 'symbol') { const h = symbolHalf(unit), s = shapeOf(m), b = shapeBox(s); upright(L, 'Stamp', ...m.pts[0], [(b[0] - .15) * h, (-b[3] - .15) * h, (b[2] + .15) * h, (-b[1] + .15) * h], shapeOps(s, h, L.color, bold), { ...info, Name: 'SM' + t.id }); }
     else {
@@ -115,7 +115,7 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
         for (const s of rows) { room(13); p.drawText(s, { x: 86, y: y, size: 9.5, font: plain, color: soft }); y -= 12; } y -= 6;
       }
     }
-    room(24); p.drawText('Solid lines were seen on site. Dashed lines are assumed. Positions were placed by hand on the plan.', { x: 40, y: y - 8, size: 9.5, font: plain, color: soft });
+    room(24); p.drawText('Solid lines were seen on site. Dashed lines are assumed. Positions were placed by hand, or found in photos and confirmed by hand.', { x: 40, y: y - 8, size: 9.5, font: plain, color: soft });
   }
   async function photoPage(s) {
     const p = doc.addPage([1224, 792]), ink = rgb(.08, .1, .11), soft = rgb(.36, .4, .43); p.drawText(`Spot ${s.n}`, { x: 36, y: 742, size: 26, font: bold, color: ink }); p.drawText(plain.clean(job.name).slice(0, 110), { x: 36, y: 722, size: 12, font: plain, color: soft });
@@ -167,6 +167,18 @@ export async function buildZip(job, { get, say }) {
   const cell = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; };
   files.push({ name: 'Photo list.csv', blob: new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')]) }, { name: 'Survey data.json', blob: new Blob([JSON.stringify(data, null, 1)]) });
   say('Packing…'); return { name: `${safeName(job.name)} Survey Photos.zip`, blob: await zip(files), warn: lost ? `${many(lost, 'photo')} could not be read from this device` : '' };
+}
+
+// Opens a ZIP made by buildZip, also after a computer has unpacked and repacked it
+export async function readZip(file) {
+  const bad = say => Object.assign(new Error(say), { say }), tail = new DataView(await file.slice(Math.max(0, file.size - 66000)).arrayBuffer()); let e = tail.byteLength - 22; while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw bad('That file is not a ZIP.');
+  const n = tail.getUint16(e + 10, true), at = tail.getUint32(e + 16, true), v = new DataView(await file.slice(at, at + tail.getUint32(e + 12, true)).arrayBuffer()), dec = new TextDecoder(), all = new Map();
+  for (let i = 0, p = 0; i < n; i++) { const name = dec.decode(new Uint8Array(v.buffer, p + 46, v.getUint16(p + 28, true))).replaceAll('\\', '/'); all.set(name, { how: v.getUint16(p + 10, true), size: v.getUint32(p + 20, true), at: v.getUint32(p + 42, true) }); p += 46 + v.getUint16(p + 28, true) + v.getUint16(p + 30, true) + v.getUint16(p + 32, true); }
+  const take = async (end, type) => { const key = all.has(end) ? end : [...all.keys()].find(k => k.endsWith('/' + end)), f = all.get(key); if (!f) return null; const h = new DataView(await file.slice(f.at, f.at + 30).arrayBuffer()), from = f.at + 30 + h.getUint16(26, true) + h.getUint16(28, true), raw = file.slice(from, from + f.size); if (f.how === 0) return new Blob([await raw.arrayBuffer()], { type }); if (f.how === 8) return new Blob([await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()], { type }); throw bad('That ZIP was packed in a way the app cannot open.'); };
+  const info = await take('Survey data.json', 'application/json'); if (!info) throw bad('That ZIP is not a job saved from this app.'); const data = JSON.parse(await info.text()); if (!data?.sheet || !Array.isArray(data.spots)) throw bad('That saved job is not complete.');
+  const plan = await take([...all.keys()].find(k => /\.pdf$/i.test(k)) || '', 'application/pdf'); if (!plan) throw bad('The plan is missing from that saved job.');
+  const photos = new Map(); for (const s of data.spots) for (const k of Object.keys(s.shots || {})) { const p = s.shots[k], b = p.file && await take(p.file, p.type || 'image/jpeg'); if (b) { photos.set(p.id, { blob: b, turn90: p.turn90 }); delete p.file; } else delete s.shots[k]; }
+  return { data, plan, photos };
 }
 
 // ---------- handing the file over ----------

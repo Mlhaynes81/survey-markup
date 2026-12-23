@@ -101,3 +101,18 @@ export async function sharpness(blob) { // null when the picture is too small to
   });
   return Math.min(...scores);
 }
+
+// The lens length written in the photo ("35 mm equivalent"), or null
+export async function lensOf(blob) {
+  try {
+    const v = new DataView(await blob.slice(0, 262144).arrayBuffer()); if (v.getUint16(0) !== 0xffd8) return null;
+    for (let p = 2; p < v.byteLength - 12;) {
+      const mark = v.getUint16(p), len = v.getUint16(p + 2); if (mark >> 8 !== 0xff || mark === 0xffda) return null;
+      if (mark === 0xffe1 && v.getUint32(p + 4) === 0x45786966) {
+        const t = p + 10, le = v.getUint16(t) === 0x4949, u16 = o => v.getUint16(t + o, le), u32 = o => v.getUint32(t + o, le), tag = (dir, want) => { for (let i = 0; i < u16(dir); i++) if (u16(dir + 2 + 12 * i) === want) return dir + 2 + 12 * i; return 0; };
+        const sub = tag(u32(4), 0x8769), mm = sub && tag(u32(sub + 8), 0xa405); return mm && u16(mm + 8) >= 10 && u16(mm + 8) <= 200 ? u16(mm + 8) : null;
+      }
+      p += 2 + len;
+    }
+  } catch {} return null;
+}

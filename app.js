@@ -1,8 +1,9 @@
 import * as store from './store.js';
 import { openPdf, sheetOf, drawSheet, sheetScale, PlanView } from './plan.js';
 import { LAYERS, SPOTS, FIELDS, layerOf, typeOf, iconSvg, drawMark, drawLabel, markDistance } from './layers.js';
-import { Cam, Aim, SHOTS, ORDER, TILT, TURN, onScreen, wrap, screenAngle, shrink, uprightTurn, sharpness, BLURRY } from './camera.js';
-import { buildPdf, buildZip, saveFile, canShare } from './export.js';
+import { Cam, Aim, SHOTS, ORDER, TILT, TURN, onScreen, wrap, screenAngle, shrink, uprightTurn, sharpness, BLURRY, lensOf } from './camera.js';
+import { buildPdf, buildZip, readZip, saveFile, canShare } from './export.js';
+import { finder } from './finder.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -34,6 +35,15 @@ function notice(text) { $('notice').textContent = text; $('notice').hidden = !te
 $('jobList').onclick = e => { const b = e.target.closest('button'); if (b?.dataset.open) openJob(b.dataset.open); else if (b?.dataset.menu) jobMenu(b.dataset.menu); };
 $('pick').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) startJob(f); };
 
+$('openZip').onchange = async e => { // a job saved from another phone or from the other copy of the app
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return; notice('Opening the saved job…');
+  try {
+    const { data, plan, photos } = await readZip(f), id = uid(), now = Date.now(); delete data.about;
+    await store.putFile(id + '/plan', plan); for (const [pid, p] of photos) { await store.putFile(`${id}/p/${pid}`, p.blob); await store.putFile(`${id}/t/${pid}`, (await shrink(p.blob, 420, p.turn90 || 0, .75)).blob); }
+    await store.putJob({ marks: [], spots: [], next: 1, ...data, id, hidden: [], created: data.created || now, updated: now }); store.keepStorage(); notice(''); await openJob(id);
+  } catch (err) { console.error(err); notice(full(err) || err.say || 'That file is not a job saved from this app.'); }
+};
+
 async function startJob(file) {
   notice('Opening the plan…');
   try {
@@ -59,7 +69,7 @@ function pickSheet(doc) {
 
 async function openJob(id, page) {
   const job = await store.getJob(id); if (!job) return showJobs();
-  Object.assign(S, { job, page: page || null, spot: null, mark: null, draft: null, tool: null, past: [], tab: 'photos' }); forget(); recall.set('open', { job: id });
+  Object.assign(S, { job, page: page || null, spot: null, mark: null, draft: null, tool: null, past: [], tab: 'photos' }); forget(); F.reset(); recall.set('open', { job: id });
   $('jobName').textContent = job.name; show('plan'); refresh();
   const busy = t => { $('busy').textContent = t; $('busy').hidden = !t; };
   try {
@@ -95,16 +105,18 @@ async function saveNow() {
 }
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 
-function remember() { S.past.push(JSON.stringify([S.job.spots, S.job.marks, S.job.next])); if (S.past.length > 60) S.past.shift(); }
+const moment = () => JSON.stringify([S.job.spots, S.job.marks, S.job.next, S.job.decided || {}]);
+function remember() { S.past.push(moment()); if (S.past.length > 60) S.past.shift(); }
 function undo() {
+  if (F.undoStep()) return;
   if (S.draft) { S.draft.pts.pop(); if (!S.draft.pts.length) S.draft = null; return refresh(); }
   const last = S.past.pop(); if (!last) return;
-  const spot = S.spot?.id, mark = S.mark?.id; [S.job.spots, S.job.marks, S.job.next] = JSON.parse(last);
+  const spot = S.spot?.id, mark = S.mark?.id; [S.job.spots, S.job.marks, S.job.next, S.job.decided] = JSON.parse(last);
   S.spot = S.job.spots.find(s => s.id === spot) || null; S.mark = S.job.marks.find(m => m.id === mark) || null; changed();
 }
-function changed() { save(); refresh(); }
+function changed() { F.fresh(); save(); refresh(); }
 function refresh() {
-  $('undo').disabled = !S.past.length && !S.draft;
+  $('undo').disabled = !S.past.length && !S.draft && !F.setup;
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === S.tab));
   panel(); view.paint();
 }
@@ -143,13 +155,13 @@ const view = new PlanView($('cv'), {
     if (!S.job) return; const u = unit(), marks = S.job.marks.filter(m => !off(m.layer)), rank = { area: 0, line: 1, symbol: 2 };
     marks.sort((a, b) => rank[typeOf(a).kind] - rank[typeOf(b).kind]); for (const m of marks) drawMark(g, m, v, u, m === S.mark && S.tab === 'mark');
     for (const m of marks) drawLabel(g, m, v, u);
-    if (S.draft) drawMark(g, S.draft, v, u, true);
+    F.draw(g, v, u); if (S.draft) drawMark(g, S.draft, v, u, true);
     if (!off('spots')) { for (const s of S.job.spots) if (s !== S.spot) drawSpot(g, s, v); if (S.spot && !v.lens) drawSpot(g, S.spot, v); }
     const m = S.draft || (S.tab === 'mark' && S.mark); if (!m || v.lens || (typeOf(m).kind === 'symbol')) return;
     for (const [x, y] of m.pts) { g.beginPath(); g.arc(x * v.k + v.x, y * v.k + v.y, 8, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 3; g.strokeStyle = layerOf(m.layer).color; g.stroke(); }
   },
   grab(sx, sy, v) {
-    if (!S.job) return null; const near = (x, y, r) => { const [a, b] = v.toScreen(x, y); return Math.hypot(a - sx, b - sy) < r; };
+    if (!S.job) return null; const mine = F.grab(sx, sy); if (mine !== undefined) return mine; const near = (x, y, r) => { const [a, b] = v.toScreen(x, y); return Math.hypot(a - sx, b - sy) < r; };
     if (S.tab === 'photos' && S.spot && !off('spots')) {
       const s = S.spot, a = (s.dir - 90) * RAD, tip = [s.x + 82 * Math.cos(a) / v.k, s.y + 82 * Math.sin(a) / v.k], before = [s.x, s.y, s.dir];
       const end = no => { if (no) { [s.x, s.y, s.dir] = before; S.past.pop(); } changed(); };
@@ -166,7 +178,8 @@ const view = new PlanView($('cv'), {
     return null;
   },
   tap(x, y, sx, sy) {
-    if (!S.job || x < 0 || y < 0 || x > S.job.sheet.W || y > S.job.sheet.H) { if (S.job && !S.draft) { S.spot = S.mark = null; refresh(); } return; }
+    if (!S.job || x < 0 || y < 0 || x > S.job.sheet.W || y > S.job.sheet.H) { if (S.job && !S.draft && !F.busy) { S.spot = S.mark = null; refresh(); } return; }
+    if (F.tap(x, y, sx, sy)) return;
     if (S.tab === 'photos') tapSpot(x, y, sx, sy); else if (S.tab === 'mark') tapMark(x, y, sx, sy);
   },
 });
@@ -212,7 +225,7 @@ function finish() {
 }
 
 $('undo').onclick = undo; $('back').onclick = showJobs; $('export').onclick = () => exportSheet(); $('fit').onclick = () => view.fit();
-document.querySelector('.tabs').onclick = e => { const t = e.target.closest('button')?.dataset.tab; if (!t) return; if (S.draft) finish(); S.tab = t; if (t !== 'photos') S.spot = null; if (t !== 'mark') { S.mark = null; } refresh(); };
+document.querySelector('.tabs').onclick = e => { const t = e.target.closest('button')?.dataset.tab; if (!t || F.setup) return; if (S.draft) finish(); S.tab = t; S.checking = false; if (t !== 'photos') S.spot = null; if (t !== 'mark') { S.mark = null; } refresh(); };
 
 // ---------- bottom panel ----------
 const wedge = turn => `<svg viewBox="-20 -36 40 40" aria-hidden="true"><path d="M0 0 -11 -32A34 34 0 0 1 11 -32Z" transform="rotate(${turn})" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>`;
@@ -221,18 +234,18 @@ const flip = e => { const id = e.target.dataset?.layer; if (!id) return false; S
 
 function panel() {
   if (!S.job) return; const P = $('panel'), scroll = [...P.querySelectorAll('.chips')].map(c => c.scrollLeft);
-  P.innerHTML = { photos: photoPanel, mark: markPanel, layers: () => `${switches()}<p class="fine">Layers that are off stay out of the PDF.</p>` }[S.tab]();
-  P.querySelectorAll('.chips').forEach((c, i) => { c.scrollLeft = scroll[i] || 0; }); if (S.tab === 'photos' && S.spot) thumbs();
+  P.innerHTML = F.panel() ?? { photos: photoPanel, mark: markPanel, layers: () => `${switches()}<p class="fine">Layers that are off stay out of the PDF.</p>` }[S.tab]();
+  P.querySelectorAll('.chips').forEach((c, i) => { c.scrollLeft = scroll[i] || 0; }); F.after(); if (S.tab === 'photos' && S.spot) thumbs();
 }
 
 function photoPanel() {
   const s = S.spot, j = S.job;
-  if (!s) return `<p class="lead">Tap the plan where you're standing.</p><p class="fine">${j.spots.length ? `${many(j.spots.length, 'spot')} and ${many(photosIn(j), 'photo')} so far.` : 'Beside a column is best, because columns are drawn on the plan.'}</p>`;
+  if (!s) return `<p class="lead">Tap the plan where you're standing.</p><p class="fine">${j.spots.length ? `${many(j.spots.length, 'spot')} and ${many(photosIn(j), 'photo')} so far.` : 'Beside a column is best, because columns are drawn on the plan.'}</p>${F.idlePart()}`;
   const have = ORDER.filter(k => s.shots[k]), left = 3 - have.length;
   return `<div class="row"><b class="lead grow">Spot ${s.n}${left ? '' : ' is done'}</b><button data-do="spotDelete" class="danger">Delete</button><button data-do="spotDone" class="quiet">Close</button></div>
     <p>${left === 3 ? "Drag the arrow to point the way you're facing. Drag the number to fine-tune the place." : left ? `${many(left, 'photo')} still to take.` : 'Tap the plan for the next spot.'}</p>
     ${have.length ? `<div class="three">${['L', 'C', 'R'].map(k => `<button data-do="${s.shots[k] ? 'look' : 'one'}" data-arg="${k}">${s.shots[k] ? `<img data-thumb="${esc(s.shots[k].id)}" alt="${SHOTS[k].name} photo">` : wedge(SHOTS[k].turn)}${SHOTS[k].name}</button>`).join('')}</div>` : ''}
-    ${left ? `<div class="row"><button class="big" data-do="shoot">${left === 3 ? 'Take 3 photos' : left === 1 ? 'Take the last photo' : 'Take the other 2 photos'}</button></div>` : ''}`;
+    ${left ? `<div class="row"><button class="big" data-do="shoot">${left === 3 ? 'Take 3 photos' : left === 1 ? 'Take the last photo' : 'Take the other 2 photos'}</button></div>` : ''}${F.spotPart(s)}`;
 }
 async function thumbs() {
   for (const img of $('panel').querySelectorAll('[data-thumb]')) { const id = img.dataset.thumb; if (!urls.has(id)) { const b = await store.getFile(`${S.job.id}/t/${id}`); if (b) urls.set(id, URL.createObjectURL(b)); } if (urls.has(id)) img.src = urls.get(id); }
@@ -277,10 +290,10 @@ const acts = {
   same() { remember(); Object.assign(S.mark, Object.fromEntries(lastLike(S.mark))); changed(); },
   sure(v) { remember(); if (v) S.mark.inferred = true; else delete S.mark.inferred; changed(); },
 };
-$('panel').onclick = e => { const b = e.target.closest('[data-do]'); if (b) acts[b.dataset.do](b.dataset.arg); };
+$('panel').onclick = e => { const b = e.target.closest('[data-do]'); if (b) (acts[b.dataset.do] || F.acts[b.dataset.do])(b.dataset.arg); };
 $('panel').onchange = e => { if (flip(e)) return; };
 let untyped = null; // the job as it was before typing in a box, so one undo takes back the whole entry
-$('panel').addEventListener('focusin', e => { if (e.target.dataset?.field) untyped = JSON.stringify([S.job.spots, S.job.marks, S.job.next]); });
+$('panel').addEventListener('focusin', e => { if (e.target.dataset?.field) untyped = moment(); });
 $('panel').addEventListener('input', e => {
   const k = e.target.dataset?.field, m = S.mark; if (!k || !m) return;
   if (untyped) { S.past.push(untyped); untyped = null; $('undo').disabled = false; }
@@ -305,6 +318,9 @@ async function lookAt(spot, k) {
   dialog(`<img src="${url}" alt="Spot ${spot.n}, ${SHOTS[k].name}"><p><b>Spot ${spot.n}, ${SHOTS[k].name.toLowerCase()}</b><br><span class="fine" style="color:#b9c3c9">${esc(facts)}</span></p><div class="row"><button class="quiet grow" data-do="retake">Retake</button><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog, retake() { closeDialog(); openCamera(spot, [k]); } }, 'photo');
   $('sheet').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
 }
+
+// ---------- finding items in photos ----------
+const F = finder({ S, view, esc, many, uid, refresh, changed, remember, save, toast, dialog, closeDialog, reveal: (p, pad) => reveal(p, pad), makeZip: () => make('zip') });
 
 // ---------- camera ----------
 const cam = new Cam($('video')), aim = new Aim();
@@ -384,8 +400,8 @@ async function keep(pic, a) {
   const [small, sharp] = await Promise.all([shrink(pic.blob, 420, turn90, .75), sharpness(pic.blob)]);
   await store.putFile(`${base}/p/${id}`, pic.blob); await store.putFile(`${base}/t/${id}`, small.blob); // the photo is safe before the job points to it
   remember(); const round = n => n == null ? undefined : Math.round(n * 10) / 10;
-  spot.shots[k] = { id, w: pic.w, h: pic.h, via: pic.via, type: pic.blob.type || 'image/jpeg', at: Date.now(), turn90, sharp: round(sharp), tilt: round(a?.tilt), roll: round(a?.roll), turn: a && (k === 'C' || shoot.zero != null) ? round(k === 'C' ? 0 : wrap(a.heading - shoot.zero)) : undefined };
-  await saveNow();
+  spot.shots[k] = { id, w: pic.w, h: pic.h, via: pic.via, type: pic.blob.type || 'image/jpeg', at: Date.now(), turn90, sharp: round(sharp), mm: await lensOf(pic.blob), tilt: round(a?.tilt), roll: round(a?.roll), turn: a && (k === 'C' || shoot.zero != null) ? round(k === 'C' ? 0 : wrap(a.heading - shoot.zero)) : undefined };
+  if (spot.found) delete spot.found[k]; F.fresh(); await saveNow(); // a new photo has not been read yet
   if (sharp != null && sharp < BLURRY) { shoot.blurry = true; return step(); }
   next();
 }

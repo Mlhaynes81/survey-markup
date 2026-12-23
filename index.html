@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Survey markup</title>
-<meta name="claude:search" content="A phone app for marking up a building plan on site. Load a PDF plan, tap where you are standing, and take three guided photos at that spot: straight, 45 degrees left and 45 degrees right. Mark sprinkler piping, fire alarm devices, structure, ducts, refrigeration lines, conduit and other obstructions on separate layers, then export the layers you choose to PDF. A black, white and bright pink field tool, also known as a site survey or plan markup app.">
+<meta name="claude:search" content="A phone app for marking up a building plan on site. Load a PDF plan, tap where you are standing, and take three guided photos at that spot: straight, 45 degrees left and 45 degrees right. Claude finds items in the photos and the app works out where they go on the plan, for the person to confirm. Mark sprinkler piping, fire alarm devices, structure, ducts, refrigeration lines, conduit and other obstructions on separate layers, then export the layers you choose to PDF. A black, white and bright pink field tool, also known as a site survey or plan markup app.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#14191d">
 <link rel="manifest" href="manifest.webmanifest">
@@ -28,9 +28,11 @@
       <path d="M40 48H320" stroke="#7d9bff" stroke-width="5" fill="none"/><path d="M88 48V160M256 48V160" stroke="#7d9bff" stroke-width="2.500" fill="none"/>
     </svg>
     <h1>Survey markup</h1>
-    <p>Load a plan, tap where you're standing, and take 3 photos. Then mark what's overhead.</p>
+    <p>Load a plan, tap where you're standing, and take 3 photos. The app finds what's overhead and places it on the plan.</p>
     <label class="big" for="pick">New job from a PDF</label>
     <input id="pick" type="file" accept="application/pdf,.pdf" class="gone">
+    <label class="plain" for="openZip">Open a saved job</label>
+    <input id="openZip" type="file" accept=".zip,application/zip,application/x-zip-compressed" class="gone">
     <claude-share></claude-share>
   </div>
   <div class="below">
