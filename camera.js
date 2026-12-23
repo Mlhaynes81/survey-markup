@@ -40,10 +40,10 @@ export class Aim {
   start(changed) {
     this.stop(); // never two listeners
     try { window.DeviceOrientationEvent?.requestPermission?.().catch(() => {}); } catch {} // if the answer is no, the readings simply never come and the app shows written steps instead
-    this.on = e => { if (e.alpha == null || e.beta == null || e.gamma == null) return; this.R = matrixOf(e.alpha, e.beta, e.gamma); this.at = performance.now(); changed(); };
+    this.on = e => { if (e.alpha == null || e.beta == null || e.gamma == null) return; this.R = matrixOf(e.alpha, e.beta, e.gamma); changed(); };
     addEventListener('deviceorientation', this.on);
   }
-  get live() { return !!this.R && performance.now() - this.at < 1500; }
+  get live() { return !!this.R; } // phones only report a change, so an old reading means the phone has not moved
   read() { return this.live ? aimOf(this.R, screenAngle()) : null; }
   stop() { removeEventListener('deviceorientation', this.on); this.R = null; }
 }
