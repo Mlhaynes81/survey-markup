@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey markup</title>
+<meta name="claude:search" content="A phone app for marking up a building plan on site. Load a PDF plan, tap where you are standing, and take three guided photos at that spot: straight, 45 degrees left and 45 degrees right. Mark sprinkler piping, fire alarm devices, structure, ducts, refrigeration lines, conduit and other obstructions on separate layers, then export the layers you choose to PDF. A black, white and bright pink field tool, also known as a site survey or plan markup app.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#14191d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<main id="jobs" class="screen">
+  <div class="cover">
+    <svg viewBox="0 0 360 190" aria-hidden="true">
+      <g fill="none" stroke="#5a656d" stroke-width="2">
+        <path d="M24 30H336V172H24ZM24 96H92M128 96H214V30M214 130V172M268 96H336"/>
+        <path d="M60 30v142M116 30v142M172 30v142M228 30v142M284 30v142" stroke="#2f383e" stroke-width="1.5"/>
+      </g>
+      <g fill="#ff3d97">
+        <path d="M172 138 118 84A76 76 0 0 1 143.500 67.500Z" opacity=".5"/><path d="M172 138 146 66A76 76 0 0 1 198 66Z" opacity=".85"/><path d="M172 138 200.500 67.500A76 76 0 0 1 226 84Z" opacity=".5"/>
+        <circle cx="172" cy="138" r="13"/>
+      </g>
+      <text x="172" y="143.500" text-anchor="middle" font-size="15" font-weight="800" font-family="Arial,sans-serif" fill="#14191d">1</text>
+      <path d="M40 48H320" stroke="#7d9bff" stroke-width="5" fill="none"/><path d="M88 48V160M256 48V160" stroke="#7d9bff" stroke-width="2.500" fill="none"/>
+    </svg>
+    <h1>Survey markup</h1>
+    <p>Load a plan, tap where you're standing, and take 3 photos. Then mark what's overhead.</p>
+    <label class="big" for="pick">New job from a PDF</label>
+    <input id="pick" type="file" accept="application/pdf,.pdf" class="gone">
+    <claude-share></claude-share>
+  </div>
+  <div class="below">
+    <p id="notice" class="notice" role="status" hidden></p>
+    <ul id="jobList" class="jobs"></ul>
+    <p class="fine">Plans and photos stay on this device. Export a job to keep a copy somewhere safe. <span id="signal"></span></p>
+  </div>
+</main>
+
+<main id="pages" class="screen" hidden>
+  <header class="bar"><button id="pagesBack" class="plain">Cancel</button><b>Pick the sheet</b></header>
+  <div id="pageGrid" class="sheets"></div>
+</main>
+
+<main id="plan" class="screen" hidden>
+  <header class="bar">
+    <button id="back" class="plain">Jobs</button><b id="jobName"></b>
+    <button id="undo" class="plain">Undo</button><button id="export" class="solid">Export</button>
+  </header>
+  <div class="stage">
+    <canvas id="cv" aria-label="Plan. Tap to place, drag to move, pinch to zoom."></canvas>
+    <button id="fit" class="float">Whole sheet</button>
+    <p id="busy" class="busy" role="status" hidden></p>
+  </div>
+  <section id="panel" class="panel" aria-live="polite"></section>
+  <nav class="tabs" aria-label="Tools">
+    <button data-tab="photos">Photos</button><button data-tab="mark">Mark up</button><button data-tab="layers">Layers</button>
+  </nav>
+</main>
+
+<main id="camera" class="screen" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="guide" aria-hidden="true"></canvas>
+  <div class="camTop"><b id="shotName"></b><span id="shotHint" role="status"></span></div>
+  <div id="camOff" class="camOff" hidden>
+    <p id="camWhy"></p>
+    <label class="big" for="camFile">Use the phone's camera</label>
+  </div>
+  <div class="camBar">
+    <button id="camClose" class="plain">Close</button>
+    <button id="shutter" aria-label="Take photo"></button>
+    <label class="plain" for="camFile" id="camOther">Other camera</label>
+  </div>
+  <input id="camFile" type="file" accept="image/*" capture="environment" class="gone">
+</main>
+
+<dialog id="sheet"></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
