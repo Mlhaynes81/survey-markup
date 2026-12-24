@@ -4,7 +4,7 @@ import * as store from './store.js';
 import { openPdf, sheetOf, drawSheet, sheetScale, PlanView } from './plan.js';
 import { SPOTS, INFO, drawMark, drawLabel, typeOf } from './layers.js';
 import { Cam, Aim, wrap, shrink, uprightTurn, sharpness, BLURRY, lensOf, keysOf, shotOf, nameOf, waysOf } from './camera.js';
-import { buildZip, readZip, saveFile, shareFile, canShare, inClaude, phone, copyLink, CLAUDE_PAGE } from './export.js';
+import { buildZip, readZip, saveFile, shareFile, canShare, inClaude, phone, canKeep, keepPhoto, copyLink, CLAUDE_PAGE } from './export.js';
 import { parseFeet, showFeet } from './suggest.js';
 import { linesOf, learn, learned } from './readplan.js';
 import { markup } from './markup.js';
@@ -89,7 +89,16 @@ async function openJob(id, page) {
   } catch (e) { console.error(e); busy(e.message || 'The plan could not be drawn.'); }
   const wanted = new Set(job.spots.flatMap(s => [...Object.values(s.shots), ...(s.extra || [])].map(p => p.id))); // photos from deleted spots, past the point of undo
   for (const k of await store.fileKeys(id)) if (/\/[pt]\//.test(k) && !wanted.has(k.split('/').pop())) store.deleteFile(k).catch(() => {});
-  if (S.job !== job) return; if (inClaude()) M.open(); else setTimeout(() => readPlan(), 400);
+  if (S.job !== job) return; if (inClaude()) M.open(); else { setTimeout(() => readPlan(), 400); keepPhotos(); }
+}
+// Every photo also goes in the phone's Pictures folder, under the name of the survey. What is already there is remembered, so nothing is saved twice.
+let keeping = false;
+async function keepPhotos() {
+  const j = S.job; if (!j || keeping || !canKeep()) return; keeping = true; j.kept ??= {};
+  try {
+    for (let go = true; go && S.job === j;) { go = false; for (const s of j.spots) for (const k of keysOf(s)) { const p = shotOf(s, k); if (j.kept[p.id]) continue; if (p.via !== 'phone camera') { const b = await store.getFile(`${j.id}/p/${p.id}`); if (b) await keepPhoto(b, `Spot ${String(s.n).padStart(2, '0')} ${nameOf(s, k)}.${/png/.test(b.type) ? 'png' : 'jpg'}`, j.name); } j.kept[p.id] = 1; go = true; } } // the phone's own camera already keeps its photos. Go round again for any taken meanwhile
+  } catch (e) { console.error(e); if (S.job === j) toast('That photo is safe in the app, but could not be added to the phone\'s Pictures. The phone may be out of space.', 7000); }
+  keeping = false; if (S.job === j) save(); else store.getJob(j.id).then(o => o && store.putJob({ ...o, kept: j.kept })).catch(() => {});
 }
 async function sheetPage() {
   if (S.page) return S.page; const file = await store.getFile(S.job.id + '/plan'); if (!file) throw new Error('The plan for this survey is missing from this device.');
@@ -315,7 +324,7 @@ async function keep(pic, a) {
   const small = await shrink(pic.blob, 420, turn90, .75);
   await store.putFile(`${base}/p/${id}`, pic.blob); await store.putFile(`${base}/t/${id}`, small.blob); // the photo is safe before the survey points to it
   remember(); (spot.extra ??= []).push({ id, set, w: pic.w, h: pic.h, via: pic.via, type: pic.blob.type || 'image/jpeg', at: Date.now(), turn90, mm: await lensOf(pic.blob), tilt: round(a?.tilt), roll: round(a?.roll), turn: a ? round(wrap(a.heading - shoot?.zero)) : undefined }); // tilt, roll and turn are noted by the phone, not aimed by the person
-  await saveNow(); const n = photosAt(spot);
+  await saveNow(); keepPhotos(); const n = photosAt(spot);
   sharpness(pic.blob).then(v => { if (v != null && v < BLURRY) toast(`Photo ${n} looks blurry. You may want another.`, 4500); }).catch(() => {}); // checked afterwards, so the next photo does not have to wait
   if (shoot) step(); else refresh();
 }
@@ -332,7 +341,7 @@ window.goBack = () => { // the Android app's Back button. False: nothing left to
 if (inClaude()) {
   $('pickLabel').hidden = true; $('openLabel').hidden = false; $('listTitle').textContent = 'Your markups';
   $('intro').textContent = 'Open the file you exported from the phone app. Claude reads the photos and marks up the plan.'; $('foot').textContent = 'The file is in Downloads and its name ends in "for Claude.zip".';
-} else $('foot').textContent = 'Everything stays on this phone until you export it. Works without a signal.';
+} else $('foot').textContent = `${canKeep() ? 'Your photos are also saved in this phone\'s Pictures, under Survey markup. ' : ''}Nothing leaves this phone until you export it. Works without a signal.`;
 (async () => {
   const last = recall.get('open');
   if (last?.job && await store.getJob(last.job)) { await openJob(last.job); const s = !inClaude() && S.job?.spots.find(s => s.id === last.spot); if (s) { S.spot = s; refresh(); reveal(s); } } else await showHome();

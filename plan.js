@@ -42,11 +42,14 @@ export function sheetOf(page) {
   return { W: v.width, H: v.height, rot: ((page.rotate % 360) + 360) % 360, view: [...page.view] };
 }
 
-export async function drawSheet(page, scale, area) { // area {x, y, w, h} in sheet points, or the whole sheet
+// Is the screen refreshing? Not when the page is covered or in the background, and browsers do not always say so
+const refreshing = () => new Promise(ok => { const t = setTimeout(() => ok(false), 250); requestAnimationFrame(() => { clearTimeout(t); ok(true); }); });
+export async function drawSheet(page, scale, area, hidden) { // area {x, y, w, h} in sheet points, or the whole sheet. hidden: draw without waiting for the screen
+  hidden ??= !await refreshing();
   const full = page.getViewport({ scale: 1 }), a = area || { x: 0, y: 0, w: full.width, h: full.height };
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.floor(a.w * scale)); c.height = Math.max(1, Math.floor(a.h * scale));
-  const task = page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: page.getViewport({ scale, offsetX: -a.x * scale, offsetY: -a.y * scale }), background: '#fff' });
+  const task = page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: page.getViewport({ scale, offsetX: -a.x * scale, offsetY: -a.y * scale }), background: '#fff', intent: hidden ? 'print' : 'display' }); // drawing for the screen waits for the screen, drawing for print does not
   c.cancel = () => task.cancel();
   c.done = task.promise.then(() => c);
   return c;

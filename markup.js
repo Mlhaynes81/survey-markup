@@ -10,6 +10,7 @@ import { suggest, heightAt, parseFeet, showFeet } from './suggest.js';
 import { copyLink, buildPdf, saveFile } from './export.js';
 import { learn, roomsFor } from './readplan.js';
 import { drawSheet, sheetScale } from './plan.js';
+import { areaAround, planPicture, wordsNear } from './planpic.js';
 
 const PINK = '#ff3d97', $ = id => document.getElementById(id);
 const STAGES = ['Reading the photos', 'Checking each find up close', 'Comparing the photos from every spot', 'Marking up the plan'];
@@ -28,18 +29,18 @@ export function markup(A) { // A: what this file needs from app.js
     const j = S.job; if (!photos()) { state = 'empty'; return A.refresh(); } if (j.marks.some(m => m.keys) && !left()) { state = 'result'; return A.refresh(); }
     state = 'opening'; A.refresh(); await learn(j, A.planLines); if (S.job !== j) return;
     if (!j.scale) { state = 'size'; return A.refresh(); } if (withPhotos().some(s => !heightAt(j, s))) { state = 'height'; return A.refresh(); }
-    if (!await reader()) { if (S.job === j) { state = 'blocked'; A.refresh(); } return; } if (S.job !== j) return; if (!j.readOk) { state = 'ask'; return A.refresh(); } run();
+    if (!await reader()) { if (S.job === j) { state = 'blocked'; A.refresh(); } return; } if (S.job !== j) return; if (!j.sendOk) { state = 'ask'; return A.refresh(); } run();
   }
   async function run() {
     if (work) return; const j = S.job, ai = await reader(), stop = new AbortController(); if (!ai) { state = 'blocked'; return A.refresh(); }
     work = { stage: 0, text: '', stop }; state = 'work'; S.mark = S.spot = null; A.refresh(); const at = (stage, text) => { if (!work || S.job !== j) return; Object.assign(work, { stage, text }); A.refresh(); };
     let problem = ''; const get = async (s, k) => { const p = shotOf(s, k), b = await store.getFile(`${j.id}/p/${p.id}`); if (!b) throw { code: 'image_rejected' }; if (p.mm === undefined) p.mm = await lensOf(b); return b; }, halt = () => { if (stop.signal.aborted) throw { code: 'cancelled' }; };
     try {
-      await roomsFor(j, withPhotos(), A.planLines); const all = photos(), told = said(); let done = all - withPhotos().reduce((n, s) => n + unread(s).length, 0);
+      await roomsFor(j, withPhotos(), A.planLines); const page = await A.sheetPage(), lines = await A.planLines().catch(() => null), all = photos(), told = said(); let done = all - withPhotos().reduce((n, s) => n + unread(s).length, 0);
       for (const s of withPhotos()) {
         const keys = unread(s); s.found ??= {}; for (const d of Object.keys(j.decided || {})) if (keys.some(k => d.startsWith(`${s.id}.${k}.`))) delete j.decided[d]; // answers about an older reading do not count for this one
-        at(0, `${done} of ${all} photos done`);
-        const tried = await Promise.allSettled(keys.map(async k => { const b = await get(s, k); halt(); const saw = await firstLook(ai, b, shotOf(s, k).turn90 || 0, stop.signal, told); halt(); s.found[k] = saw; done++; await store.putJob(j); at(0, `${done} of ${all} photos done`); }));
+        at(0, `${done} of ${all} photos done`); const plan = keys.length ? { blob: (await planPicture(page, j, areaAround(j, [s]), [s], { here: s })).blob, words: wordsNear(lines, j, [s]) } : null;
+        const tried = await Promise.allSettled(keys.map(async k => { const b = await get(s, k); halt(); const saw = await firstLook(ai, b, shotOf(s, k).turn90 || 0, stop.signal, told, plan); halt(); s.found[k] = saw; done++; await store.putJob(j); at(0, `${done} of ${all} photos done`); }));
         const bad = tried.find(t => t.status === 'rejected'); if (bad) throw bad.reason;
       }
       for (const s of withPhotos()) {
@@ -47,7 +48,7 @@ export function markup(A) { // A: what this file needs from app.js
         if (cands.length) { at(1, `Spot ${s.n}: ${many(cands.length, 'item')}`); await secondLook(ai, cands, stop.signal); halt(); for (const c of cands) { Object.assign(c.it, { uv: c.uv, sure: c.sure, doubt: c.doubt || '' }); if (c.dropped) { const f = s.found[c.k]; f.items = f.items.filter(i => i !== c.it); (f.skipped ??= []).push({ what: c.what, why: 'Neither look was sure it was real' }); } } }
         for (const k of keysOf(s)) if (s.found[k]) s.found[k].double = true; await store.putJob(j);
       }
-      if (comparable(j) && j.cross?.of !== signature(j)) { at(2, `${all} photos from ${many(withPhotos().length, 'spot')}`); const next = await compare(ai, j, get, t => at(2, t), stop.signal, told); halt(); j.cross = next; await store.putJob(j); }
+      if (comparable(j) && j.cross?.of !== signature(j)) { at(2, `${all} photos from ${many(withPhotos().length, 'spot')}`); const next = await compare(ai, j, get, t => at(2, t), stop.signal, told, { page, lines }); halt(); j.cross = next; await store.putJob(j); }
       at(3, ''); await new Promise(r => setTimeout(r, 60)); stale = true; place();
     } catch (e) { if (e?.code !== 'cancelled') { console.error(e); problem = trouble(e); } }
     const stopped = stop.signal.aborted; work = null; if (S.job !== j) return; stale = true; if (problem || stopped) { if (withPhotos().some(s => s.found)) place(); state = 'part'; if (problem) A.toast(problem, 8000); } else state = 'result'; A.save(); A.refresh(); A.fit();
@@ -71,14 +72,14 @@ export function markup(A) { // A: what this file needs from app.js
     blocked: () => '<div><p class="lead">Claude can\'t read photos in this view</p><p class="fine">Open this page in Chrome or Safari, then open the same file there.</p></div><button class="big wideBtn" data-do="copy">Copy the link</button><p id="said" class="fine" role="status"></p>',
     size: () => `<div><p class="lead">How big is this plan?</p><p class="fine">Its dimensions could not be read, so measure one thing on it.</p></div><button class="big wideBtn" data-do="measure">Measure something</button>${S.job.read?.title ? `<button class="quiet wideBtn" data-do="title">Use the title block: ${esc(S.job.read.titleWords)}</button>` : ''}`,
     height: () => '<label class="lead" for="hCeil">Ceiling or deck height</label><input id="hCeil" placeholder="e.g. 9\'-0&quot;" autocomplete="off"><p id="said" class="danger" role="alert"></p><button class="big wideBtn" data-do="height">Continue</button>',
-    ask: () => `<div><p class="lead">Ready to mark up</p><p class="fine">Claude will read ${many(photos(), 'photo')} from ${many(withPhotos().length, 'spot')} on your Claude account. The photos are sent to Claude. The plan is not. Make sure that's allowed for this client.</p></div><button class="big wideBtn" data-do="start">Mark up the plan</button>`,
+    ask: () => `<div><p class="lead">Ready to mark up</p><p class="fine">Claude will read ${many(photos(), 'photo')} from ${many(withPhotos().length, 'spot')} on your Claude account. The photos and the plan are sent to Claude. Make sure that's allowed for this client.</p></div><button class="big wideBtn" data-do="start">Mark up the plan</button>`,
     work: () => `<ol class="work">${STAGES.map((t, i) => `<li class="${i < work.stage ? 'ok' : i === work.stage ? 'now' : ''}"><span>${t}${i === work.stage && work.text ? `<br><small class="fine">${esc(work.text)}</small>` : ''}</span></li>`).join('')}</ol><p class="fine">This can take several minutes. Keep this page open.</p><button class="quiet wideBtn" data-do="stop">Stop</button>`,
     part: () => `<div><p class="lead">Not finished</p><p class="fine">What is done so far is saved.</p></div><button class="big wideBtn" data-do="start">Carry on</button>${S.job.marks.length ? '<button class="quiet wideBtn" data-do="so">Show what there is</button>' : ''}`,
     result() {
       const j = S.job, all = j.marks, q = all.filter(unsure).length, blind = lost(), named = withPhotos().reduce((n, s) => n + keysOf(s).reduce((k, p) => k + (s.found?.[p]?.items.length || 0) + (s.found?.[p]?.runs.length || 0) + (s.found?.[p]?.areas.length || 0), 0), 0);
       if (!all.length && blind.length && named) return `<div><p class="lead">Which way were you facing?</p><p class="fine">Claude found things in the photos, but can't tell which way you faced at spot ${blind[0].n}. Point one arrow and it can place them.</p></div><button class="big wideBtn" data-do="face" data-arg="${esc(blind[0].id)}">Show me the photo</button><button class="quiet wideBtn" data-do="saw">What Claude saw</button>`;
       if (!all.length) return `<div><p class="lead">Claude found nothing to mark</p><p class="fine">See what it made of each photo, or read them again.</p></div><button class="big wideBtn" data-do="saw">What Claude saw</button><button class="quiet wideBtn" data-do="again">Read the photos again</button>`;
-      return `<div><p class="lead">${many(all.length, 'item')} on the plan</p><p class="fine">${q ? `${q === 1 ? 'One is' : q + ' are'} marked "?" or dashed, because Claude wasn't sure.` : 'Tap any item to see the photo behind it.'}</p></div>${blind.length ? turn(blind) : ''}
+      return `<div><p class="lead">${many(all.length, 'item')} on the plan</p><p class="fine">${q ? `${q === 1 ? 'One is' : q + ' are'} marked "?" or dashed, because Claude wasn't sure.` : 'Tap any item to see the photo behind it.'}${j.cross?.differs?.length ? ` ${many(j.cross.differs.length, 'difference')} from the plan: see What Claude saw.` : ''}</p></div>${blind.length ? turn(blind) : ''}
         <div class="chips" role="group" aria-label="Layers">${LAYERS.filter(l => all.some(m => m.layer === l.id)).map(l => `<button data-do="layer" data-arg="${l.id}" aria-pressed="${!j.hidden.includes(l.id)}"><i style="background:${l.color}"></i>${l.name} ${all.filter(m => m.layer === l.id).length}</button>`).join('')}</div>
         <button class="big wideBtn" data-do="pdf">Download the PDF</button><div class="row"><button class="quiet grow" data-do="look">${q ? `Check ${q} unsure` : 'Look through'}</button><button class="quiet grow" data-do="saw">What Claude saw</button></div>`;
     },
@@ -113,7 +114,7 @@ export function markup(A) { // A: what this file needs from app.js
   // Everything Claude said about each photo, and why anything was left out
   function report() {
     const spots = solve().spots, count = l => { const by = new Map(); l.forEach(w => by.set(w, (by.get(w) || 0) + 1)); return [...by].map(([w, n]) => n > 1 ? `${w} (${n})` : w).join(', '); };
-    A.dialog(`<h2>What Claude saw</h2>${S.job.cross?.summary ? `<div class="saw"><b>All together</b><p>${esc(S.job.cross.summary)}</p></div>` : ''}${withPhotos().map(s => { const L = spots.get(s.id); return `<div class="saw"><b>Spot ${s.n}</b>${keysOf(s).map(k => { const f = s.found?.[k]; if (!f) return `<p><b>${nameOf(s, k)}.</b> Not read yet.</p>`; const saw = [...f.items, ...f.runs, ...f.areas].map(o => nice(o.what)), far = (L?.lost || []).filter(o => o.k === k && !o.blind).map(o => nice(o.what)); return `<p><b>${nameOf(s, k)}.</b> ${esc(f.scene || '')}<br>${saw.length ? `Named: ${esc(count(saw))}.` : 'Named nothing on the list.'}${far.length ? ` <span class="danger">Too far away to place: ${esc(count(far))}.</span>` : ''}${(f.skipped || []).map(o => ` <span class="danger">Left out: ${esc(nice(o.what))}. ${esc(o.why)}.</span>`).join('')}</p>`; }).join('')}${L?.blind ? '<p class="danger">Claude can\'t tell which way you were facing here.</p>' : ''}</div>`; }).join('')}
+    A.dialog(`<h2>What Claude saw</h2>${S.job.cross?.summary ? `<div class="saw"><b>All together</b><p>${esc(S.job.cross.summary)}</p></div>` : ''}${S.job.cross?.differs?.length ? `<div class="saw"><b>Where the photos and the plan differ</b><ul class="do">${S.job.cross.differs.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>` : ''}${withPhotos().map(s => { const L = spots.get(s.id); return `<div class="saw"><b>Spot ${s.n}</b>${keysOf(s).map(k => { const f = s.found?.[k]; if (!f) return `<p><b>${nameOf(s, k)}.</b> Not read yet.</p>`; const saw = [...f.items, ...f.runs, ...f.areas].map(o => nice(o.what)), far = (L?.lost || []).filter(o => o.k === k && !o.blind).map(o => nice(o.what)); return `<p><b>${nameOf(s, k)}.</b> ${esc(f.scene || '')}<br>${saw.length ? `Named: ${esc(count(saw))}.` : 'Named nothing on the list.'}${far.length ? ` <span class="danger">Too far away to place: ${esc(count(far))}.</span>` : ''}${(f.skipped || []).map(o => ` <span class="danger">Left out: ${esc(nice(o.what))}. ${esc(o.why)}.</span>`).join('')}</p>`; }).join('')}${L?.blind ? '<p class="danger">Claude can\'t tell which way you were facing here.</p>' : ''}</div>`; }).join('')}
       <div class="row"><button class="big" data-do="no">Close</button><button class="quiet" data-do="again">Read again</button></div>`, { no: A.closeDialog, again: () => { A.closeDialog(); acts.again(); } });
   }
   async function pdf() {
@@ -125,7 +126,7 @@ export function markup(A) { // A: what this file needs from app.js
   }
 
   const acts = {
-    start() { S.job.readOk = true; A.save(); run(); }, stop() { work?.stop.abort(); }, so() { state = 'result'; A.refresh(); }, pdf, saw: report,
+    start() { S.job.sendOk = true; A.save(); run(); }, stop() { work?.stop.abort(); }, so() { state = 'result'; A.refresh(); }, pdf, saw: report,
     again() { A.dialog('<h2>Read all the photos again?</h2><p>This asks Claude again and uses more of your Claude usage. Items you marked as right stay.</p><div class="row"><button class="big" data-do="yes">Read again</button><button class="quiet" data-do="no">Cancel</button></div>', { no: A.closeDialog, yes: () => { A.closeDialog(); const j = S.job; for (const s of j.spots) delete s.found; delete j.cross; j.decided = {}; for (const m of j.marks) if (m.checked) for (const k of m.keys || []) j.decided[k] = 'added'; stale = true; run(); } }); },
     async copy() { const t = await copyLink(); if ($('said')) $('said').textContent = t; }, measure() { S.measure = []; A.refresh(); }, title() { S.job.scale = S.job.read.title; S.job.scaleBy = `the title block, ${S.job.read.titleWords}`; A.save(); open(); },
     height() { const h = parseFeet($('hCeil').value); if (!(h >= 6.5 && h <= 120)) { $('said').textContent = 'Type it like 9\'-0" or 20'; return; } S.job.ceil = h; A.save(); open(); },

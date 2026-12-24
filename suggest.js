@@ -33,7 +33,7 @@ function stationsOf(s) {
 const turnOf = (s, k) => shotOf(s, k).turn ?? SHOTS[k]?.turn ?? 0;
 
 function lockStation(job, { s, keys, first }, marks = []) {
-  const ft = job.scale, r = roomOf(job, s), H = heightAt(job, s) - EYE, told = k => job.cross?.photos?.[s.id + '.' + k];
+  const ft = job.scale, r = roomOf(job, s), H = heightAt(job, s) - EYE, told = k => job.cross?.photos?.[s.id + '.' + k] ?? (s.found?.[k]?.faces != null ? { faces: s.found[k].faces, sure: s.found[k].facesSure } : undefined); // from comparing the photos, or from the one photo and the plan
   // Which way: the person's arrow, or else what Claude read from comparing the photos, or else every direction is tried
   let head = s.dir, sdHead = 12, reach = 32, blind = false;
   if (!(first && faced(s))) { let x = 0, y = 0; for (const k of keys) { const c = told(k); if (c?.faces == null) continue; const a = (c.faces - turnOf(s, k)) * Math.PI / 180, w = Math.max(.1, (c.sure ?? 50) / 100); x += w * Math.sin(a); y += w * Math.cos(a); } if (x || y) { head = Math.atan2(x, y) * 180 / Math.PI; sdHead = 28; reach = 80; } else { sdHead = 90; reach = 180; blind = true; } }

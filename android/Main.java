@@ -90,18 +90,22 @@ public class Main extends Activity {
 
   // ---------- what the page can ask the phone to do (window.Phone, see export.js) ----------
   class Phone {
-    Uri file; OutputStream out; String type;
+    Uri file, shared; OutputStream out; String type, sharedType; boolean photo;
     @JavascriptInterface public synchronized boolean start(String name, String mime) { // a new file in Downloads
-      drop(); type = mime; ContentValues c = new ContentValues(); c.put(MediaStore.Downloads.DISPLAY_NAME, name); c.put(MediaStore.Downloads.MIME_TYPE, mime); c.put(MediaStore.Downloads.IS_PENDING, 1);
+      drop(); type = mime; photo = false; ContentValues c = new ContentValues(); c.put(MediaStore.Downloads.DISPLAY_NAME, name); c.put(MediaStore.Downloads.MIME_TYPE, mime); c.put(MediaStore.Downloads.IS_PENDING, 1);
       try { file = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c); out = getContentResolver().openOutputStream(file); return out != null; } catch (IOException | RuntimeException e) { drop(); return false; }
+    }
+    @JavascriptInterface public synchronized boolean startPhoto(String name, String mime, String folder) { // a photo in Pictures, where the gallery shows it. It stays when the app is removed
+      drop(); type = mime; photo = true; ContentValues c = new ContentValues(); c.put(MediaStore.Images.Media.DISPLAY_NAME, name); c.put(MediaStore.Images.Media.MIME_TYPE, mime); c.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Survey markup/" + folder); c.put(MediaStore.Images.Media.DATE_TAKEN, System.currentTimeMillis()); c.put(MediaStore.Images.Media.IS_PENDING, 1);
+      try { file = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c); out = getContentResolver().openOutputStream(file); return out != null; } catch (IOException | RuntimeException e) { drop(); return false; }
     }
     @JavascriptInterface public synchronized boolean add(String part) { try { out.write(Base64.decode(part, Base64.DEFAULT)); return true; } catch (IOException | RuntimeException e) { drop(); return false; } }
     @JavascriptInterface public synchronized boolean finish() {
-      try { out.close(); out = null; ContentValues c = new ContentValues(); c.put(MediaStore.Downloads.IS_PENDING, 0); getContentResolver().update(file, c, null, null); return true; } catch (IOException | RuntimeException e) { drop(); return false; }
+      try { out.close(); out = null; ContentValues c = new ContentValues(); c.put(MediaStore.Downloads.IS_PENDING, 0); getContentResolver().update(file, c, null, null); if (!photo) { shared = file; sharedType = type; } return true; } catch (IOException | RuntimeException e) { drop(); return false; }
     }
     void drop() { if (out == null) return; try { out.close(); } catch (IOException e) { /* closing anyway */ } out = null; try { getContentResolver().delete(file, null, null); } catch (RuntimeException e) { /* already gone */ } file = null; } // half a file is worse than none
     @JavascriptInterface public void share() {
-      if (file == null) return; Intent i = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", file));
+      if (shared == null) return; Intent i = new Intent(Intent.ACTION_SEND).setType(sharedType).putExtra(Intent.EXTRA_STREAM, shared).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", shared));
       runOnUiThread(() -> startActivity(Intent.createChooser(i, null)));
     }
     @JavascriptInterface public void open(String url, String app) { runOnUiThread(() -> go(Uri.parse(url), app)); }

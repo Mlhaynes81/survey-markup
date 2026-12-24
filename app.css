@@ -79,7 +79,7 @@ claude-share{--claude-background:#2b3238;--claude-color:#fff}claude-share:empty:
 .told button{background:var(--bg);border:1.5px solid var(--line)}.told{background:var(--soft);border-radius:13px;padding:13px 16px;display:grid;gap:4px;font-size:16px}
 details.more>summary{min-height:50px;display:flex;align-items:center;gap:9px;font-weight:650;cursor:pointer}details.more>summary::before{content:"+";font-size:23px;width:18px}details.more[open]>summary::before{content:"\2212"}
 .facts{display:grid;border-top:1px solid var(--line)}.facts div{display:grid;grid-template-columns:minmax(0,11ch) minmax(0,1fr);gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.facts dt{color:var(--mute)}.facts dd{font-weight:600;overflow-wrap:anywhere}
-.do{margin:0;padding-left:24px;display:grid;gap:8px}
+ul.do{list-style:disc}.do{margin:0;padding-left:24px;display:grid;gap:8px}
 a.btn{display:flex;align-items:center;justify-content:center;min-height:50px;padding:10px 16px;border-radius:12px;font-weight:650;color:inherit;text-decoration:none}
 a.btn.big{color:#fff;min-height:58px;border-radius:15px}
 .wideBtn{width:100%}

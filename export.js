@@ -107,6 +107,7 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
     if (typed.length) { p.drawText('Job details, typed in by hand', { x: 40, y: y - 8, size: 11, font: bold, color: ink }); y -= 22; for (const s of wrapText(typed.join('.  ') + '.', 9.5, 712)) { room(13); p.drawText(s, { x: 40, y, size: 9.5, font: plain, color: soft }); y -= 12; } y -= 8; }
     const read = [job.read?.scale && `Scale from ${many(job.read.votes, 'printed dimension')} (${job.read.from.join(', ')})`, job.read?.title && job.read.scale && Math.abs(job.scale / job.read.title - 1) > .015 && `The title block scale, ${job.read.titleWords}, does not match the printed dimensions and was not used`, job.read?.cols && `${many(job.read.cols, 'column')} from the grid lines`].filter(Boolean);
     if (read.length) { room(30); p.drawText('Read from the plan', { x: 40, y: y - 8, size: 11, font: bold, color: ink }); y -= 22; for (const s of wrapText(read.join('.  ') + '.', 9.5, 712)) { room(13); p.drawText(s, { x: 40, y, size: 9.5, font: plain, color: soft }); y -= 12; } y -= 8; }
+    if (job.cross?.differs?.length) { room(34); p.drawText('Where the photos and the plan differ, according to Claude. Not checked by a person.', { x: 40, y: y - 8, size: 11, font: bold, color: ink }); y -= 22; for (const d of job.cross.differs) for (const [i, s] of wrapText(d, 9.5, 696).entries()) { room(13); if (!i) p.drawText('-', { x: 42, y, size: 9.5, font: plain, color: soft }); p.drawText(s, { x: 54, y, size: 9.5, font: plain, color: soft }); y -= 12; } y -= 8; }
     if (spots.length) { room(40); const c = rgbOf(SPOTS.color).map(num).join(' '); stamp(`q ${c} RG 1 1 1 rg 1.600 w ${circle(0, -5, 6.5)} b Q`, 58, y - 8); p.drawText(`Photo spots (${spots.length})`, { x: 86, y: y - 8, size: 12, font: bold, color: ink }); p.drawText('Shaded wedges show which way the photos face.', { x: 86, y: y - 21, size: 9.5, font: plain, color: soft }); y -= 40; }
     for (const l of LAYERS.filter(l => marks.some(m => m.layer === l.id))) {
       room(92); const [r, g, b] = rgbOf(l.color); p.drawRectangle({ x: 40, y: y - 15, width: 712, height: 19, color: rgb(r, g, b) }); p.drawText(l.name, { x: 47, y: y - 10, size: 11.5, font: bold, color: rgb(1, 1, 1) }); y -= 26;
@@ -180,7 +181,7 @@ The task: find what is overhead in each photo (sprinklers and pipe, fire alarm d
 `;
 export async function buildZip(job, { get, say }) {
   const files = [{ name: safeName(job.file.replace(/\.pdf$/i, '')) + '.pdf', blob: await get('plan') }], rows = [['File', 'Spot', 'Photo', 'Inches from left', 'Inches from top', 'Facing (degrees clockwise from top of sheet)', 'Turned from the first photo (degrees, right is positive)', 'Tilted up (degrees)', 'Taken']];
-  let lost = 0; const data = structuredClone(job); delete data.hidden; delete data.last; for (const s of data.spots) delete s.ways;
+  let lost = 0; const data = structuredClone(job); delete data.hidden; delete data.last; delete data.kept; for (const s of data.spots) delete s.ways;
   for (const s of data.spots) for (const [shot, fileAs, label] of [...ORDER.filter(k => s.shots[k]).map(k => [s.shots[k], SHOTS[k].file, SHOTS[k].name]), ...(s.extra || []).map((p, i) => [p, `Photo ${String(Object.keys(s.shots).length + i + 1).padStart(2, '0')}`, `Photo ${Object.keys(s.shots).length + i + 1}`])]) {
     say(`Adding photos from spot ${s.n}…`); const blob = await get('p/' + shot.id); if (!blob) { lost++; continue; }
     shot.file = `Photos/Spot ${String(s.n).padStart(2, '0')} ${fileAs}.${/png/.test(blob.type) ? 'png' : /hei[cf]/.test(blob.type) ? 'heic' : 'jpg'}`; files.push({ name: shot.file, blob, at: shot.at });
@@ -212,10 +213,15 @@ export const copyLink = async () => { try { await navigator.clipboard.writeText(
 export const phone = window.Phone || null; // only in the installed Android app: saves files and opens other apps (android/Main.java)
 const base64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
 let saved = null; // the last file saved, so sharing it does not save it twice
-async function savePhone(f) { // a piece at a time, so a job with many photos does not fill the phone's memory
-  const bad = () => Object.assign(new Error('not saved'), { say: 'It was not saved. The phone may be out of space.' }), size = 3 * 2 ** 19; if (!phone.start(f.name, f.blob.type || 'application/octet-stream')) throw bad();
+let turn = Promise.resolve(); const inTurn = f => (turn = turn.then(f, f)); // the phone writes one file at a time
+const savePhone = f => inTurn(async () => { await write(f, () => phone.start(f.name, f.blob.type || 'application/octet-stream')); saved = f; });
+// A photo in the phone's own Pictures folder, where the gallery shows it and removing the app does not delete it
+export const canKeep = () => !!phone?.startPhoto;
+export const keepPhoto = (blob, name, folder) => inTurn(() => write({ blob }, () => phone.startPhoto(safeName(name), blob.type || 'image/jpeg', safeName(folder).slice(0, 80))));
+async function write(f, start) { // a piece at a time, so a job with many photos does not fill the phone's memory
+  const bad = () => Object.assign(new Error('not saved'), { say: 'It was not saved. The phone may be out of space.' }), size = 3 * 2 ** 19; if (!start()) throw bad();
   for (let at = 0; at < f.blob.size; at += size) if (!phone.add(await base64(f.blob.slice(at, at + size)))) throw bad();
-  if (!phone.finish()) throw bad(); saved = f;
+  if (!phone.finish()) throw bad();
 }
 export const canShare = f => { try { return !!phone || !inClaude() && !!navigator.canShare?.({ files: [new File([f.blob], f.name, { type: f.blob.type })] }); } catch { return false; } };
 export async function shareFile(f) { if (phone) { if (saved !== f) await savePhone(f); return void phone.share(); } await navigator.share({ files: [new File([f.blob], f.name, { type: f.blob.type })] }); }

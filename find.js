@@ -32,10 +32,11 @@ const HINTS = {
 };
 const names = kind => LAYERS.flatMap(l => l.types.filter(t => t.kind === kind && l.id + '.' + t.id !== 'structure.column').map(t => `  ${l.id}.${t.id}: ${t.name}${HINTS[l.id + '.' + t.id] ? ` (${HINTS[l.id + '.' + t.id]})` : ''}`)).join('\n');
 
-export const firstPrompt = (views, said = '') => `You are helping a fire sprinkler designer survey what is overhead in a building. You are looking at one phone photo, taken at any angle.
+// plan: the last picture is the building plan. words: what is printed on it around there
+export const firstPrompt = (views, said = '', plan = null) => `You are helping a fire sprinkler designer survey what is overhead in a building. You are looking at one phone photo, taken at any angle.
 
 You get ${views.length} pictures of that same photo. Picture 1 is the whole photo.${views.length > 1 ? ` Pictures 2 to ${views.length} are closer views of parts of it, left to right and then down, overlapping a little.` : ''}
-Picture sizes in pixels, width x height: ${views.map((v, i) => `${i + 1}: ${v.tw} x ${v.th}`).join(', ')}.
+${plan ? `Picture ${views.length + 1} is not a photo. It is the building plan seen from above. The pink dot is where the person stood when they took this photo, and a dashed pink line is the room, if it is known. 0 degrees is toward the top of the plan, 90 is right, 180 is down, 270 is left. Use it to understand which room this is, what is behind the walls, and which way the camera points. ${plan.words?.length ? `Words printed on the plan near there: ${plan.words.join(' | ')}. ` : ''}The plan can be out of date. Never list something because it is drawn on the plan: list only what you can see in the photo, and never give a position in picture ${views.length + 1}.\n` : ''}Picture sizes in pixels, width x height: ${views.map((v, i) => `${i + 1}: ${v.tw} x ${v.th}`).join(', ')}.
 
 Every position you give is [x, y] in pixels in the picture you name, counted from that picture's top left corner. Use the picture where the thing is clearest and largest. Put the point on the exact middle of the thing. Accurate positions matter more than long lists.
 
@@ -43,7 +44,7 @@ ${said ? `The person who took the photos says: ${said}\nUse that to understand w
 
 Reply with only one JSON object with these keys, in this order:
 "scene": one or two plain sentences: what this photo shows, everything you can see on or near the ceiling, and anything that makes it hard to read (dark, blurry, sideways, blank)
-"items": single things. Each {"what", "picture", "at": [x, y], "wide": about how many pixels wide it is in that picture, "on": "ceiling" | "wall" | "hanging", "sure": 0 to 100, "why": a few words on what you can actually see}
+${plan ? '"faces": which way the middle of the photo points, in degrees on the plan. Work it out from doors, windows, corners and the shape of the room. null if you cannot tell\n"faces_sure": 0 to 100\n' : ''}"items": single things. Each {"what", "picture", "at": [x, y], "wide": about how many pixels wide it is in that picture, "on": "ceiling" | "wall" | "hanging", "sure": 0 to 100, "why": a few words on what you can actually see}
 "runs": long things. Each {"what", "picture", "points": [[x, y], ...] along its middle, from one visible end to the other with a point at each bend, "sure", "why", "reads": any size or text you can read on it, else ""}
 "areas": big things with a shape. Each {"what", "picture", "corners": four [x, y] around its underside, "sure", "why"}
 "room_corners": each place where two walls meet the ceiling. Each {"picture", "at": [x, y]}
@@ -74,9 +75,9 @@ export function nameFor(what, kind) { // [name this app has, what to tell the pe
   const like = kind === 'symbol' && ALIKE.find(([r]) => r.test(w.replace(/[._-]+/g, ' ')))?.[1]; return like ? [like, ''] : [REST[kind], 'Claude called it: ' + w.slice(0, 40)];
 }
 // Check everything in the answer, and turn positions into fractions of the whole photo
-export function tidyAnswer(a, views) {
+export function tidyAnswer(a, views, planAt = 0) {
   const W = views[0].w, H = views[0].h, list = k => Array.isArray(a?.[k]) ? a[k].slice(0, 60) : [], text = (v, n = 120) => typeof v === 'string' ? v.slice(0, n) : '';
-  const at = (o, p) => { let v = views[(num(o.picture) ? Math.round(o.picture) : 1) - 1] || views[0]; if (!pair(p) || p[0] < -8 || p[1] < -8) return null; if (p[0] > v.tw + 8 || p[1] > v.th + 8) { v = views[0]; if (p[0] > v.tw + 8 || p[1] > v.th + 8) return null; } return [Math.min(1, Math.max(0, (v.x + p[0] / v.tw * v.w) / W)), Math.min(1, Math.max(0, (v.y + p[1] / v.th * v.h) / H))]; };
+  const at = (o, p) => { if (planAt && num(o.picture) && Math.round(o.picture) === planAt) return null; let v = views[(num(o.picture) ? Math.round(o.picture) : 1) - 1] || views[0]; if (!pair(p) || p[0] < -8 || p[1] < -8) return null; if (p[0] > v.tw + 8 || p[1] > v.th + 8) { v = views[0]; if (p[0] > v.tw + 8 || p[1] > v.th + 8) return null; } return [Math.min(1, Math.max(0, (v.x + p[0] / v.tw * v.w) / W)), Math.min(1, Math.max(0, (v.y + p[1] / v.th * v.h) / H))]; };
   const skipped = [], skip = (o, why) => { skipped.push({ what: text(o?.what, 40) || 'something', why }); return []; };
   const base = (o, kind) => { const n = nameFor(o?.what, kind); return n && { what: n[0], sure: num(o.sure) ? Math.min(100, Math.max(0, o.sure)) : 50, why: text(o.why), ...(n[1] && { doubt: n[1] }) }; };
   // single things that were put in with the long or large ones
@@ -84,7 +85,7 @@ export function tidyAnswer(a, views) {
   const many = (o, key) => (Array.isArray(o[key]) ? o[key] : []).slice(0, 12).map(p => at(o, p)).filter(Boolean);
   const across = o => { const v = views[(num(o.picture) ? Math.round(o.picture) : 1) - 1] || views[0]; return num(o.wide) && o.wide > 0 ? Math.min(1, o.wide / v.tw * v.w / W) : 0; }, bad = 'Claude did not say where in the photo it is';
   return {
-    scene: text(a?.scene, 400), skipped,
+    scene: text(a?.scene, 400), skipped, ...(planAt && num(a?.faces) && { faces: ((a.faces % 360) + 360) % 360, facesSure: num(a.faces_sure) ? Math.min(100, Math.max(0, a.faces_sure)) : 40 }),
     items: [...list('items'), ...strays].flatMap(o => { const b = base(o, 'symbol'), uv = b && at(o, o.at); if (b && !uv) return skip(o, bad); return uv ? [{ ...b, uv, wide: across(o), on: ['wall', 'hanging'].includes(o.on) ? o.on : 'ceiling' }] : []; }),
     runs: own('runs').flatMap(o => { const b = base(o, 'line'), pts = b ? many(o, 'points') : []; if (b && pts.length < 2) return skip(o, bad); return pts.length > 1 ? [{ ...b, pts, reads: text(o.reads, 60) }] : []; }),
     areas: own('areas').flatMap(o => { const b = base(o, 'area'), pts = b ? many(o, 'corners') : []; if (b && pts.length < 3) return skip(o, bad); return pts.length > 2 ? [{ ...b, pts }] : []; }),
@@ -94,10 +95,11 @@ export function tidyAnswer(a, views) {
   };
 }
 
-export async function firstLook(ai, blob, turn90, signal, said) {
-  const pic = await upright(blob, turn90), views = layout(pic.width, pic.height, ai.most), images = [];
+export async function firstLook(ai, blob, turn90, signal, said, plan) {
+  if (ai.most < 8) plan = null; // no room for it without losing detail in the photo. The comparison still gets the plan
+  const pic = await upright(blob, turn90), views = layout(pic.width, pic.height, ai.most - (plan ? 1 : 0)), images = [];
   for (const v of views) { const c = document.createElement('canvas'); c.width = v.tw; c.height = v.th; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(pic, v.x, v.y, v.w, v.h, 0, 0, v.tw, v.th); images.push(await toBlob(c)); }
-  pic.close?.(); return tidyAnswer(await ai.ask(firstPrompt(views, said), images, signal), views);
+  pic.close?.(); if (plan) images.push(plan.blob); return tidyAnswer(await ai.ask(firstPrompt(views, said, plan), images, signal), views, plan ? views.length + 1 : 0);
 }
 
 // ---------- second look: is it really that, and exactly where? ----------
