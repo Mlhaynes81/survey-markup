@@ -1,0 +1,108 @@
+// Reads the plan itself: the printed dimensions give the scale, and the wall lines give the room around a spot.
+// Works on PDFs made by drawing programs, which hold real lines and text. A scan is only a picture, so nothing is found and the person is asked instead.
+// All positions are sheet points from the top left, as in plan.js.
+
+const times = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+const on = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+const light = c => (c[0] * .3 + c[1] * .59 + c[2] * .11) / 255;
+
+// 14'-6"   6' - 5 7/8"   23' - 0"   9'  -> feet. Only whole dimensions, so notes and part numbers are not taken for one.
+export function dimension(text) {
+  const m = /^\s*(\d{1,3})\s*['’′]\s*(?:-?\s*(\d{1,2})?\s*(?:(\d{1,2})\s*\/\s*(\d{1,2}))?\s*(?:"|”|″|'')?)?\s*$/.exec(text); if (!m) return null;
+  const inch = (+m[2] || 0) + (+m[4] ? m[3] / m[4] : 0); return inch < 12 && +m[1] + inch / 12 > 1.5 ? +m[1] + inch / 12 : null;
+}
+
+// Every straight line on the sheet as [x1, y1, x2, y2, lightness, is a fill edge], and every piece of text
+export async function linesOf(page, OPS) {
+  const view = page.getViewport({ scale: 1 }).transform, { fnArray, argsArray } = await page.getOperatorList(), segs = []; let m = view, stroke = [0, 0, 0], fill = [0, 0, 0], path = []; const kept = [];
+  const flush = (how, col) => { const dark = light(col); for (const s of path) segs.push([...s, dark, how]); };
+  for (let i = 0; i < fnArray.length; i++) {
+    const a = argsArray[i]; switch (fnArray[i]) {
+      case OPS.save: kept.push([m, stroke, fill]); break; case OPS.restore: if (kept.length) [m, stroke, fill] = kept.pop(); break; case OPS.transform: m = times(m, a); break;
+      case OPS.paintFormXObjectBegin: kept.push([m, stroke, fill]); if (a[0]) m = times(m, a[0]); break; case OPS.paintFormXObjectEnd: if (kept.length) [m, stroke, fill] = kept.pop(); break;
+      case OPS.setStrokeRGBColor: stroke = [a[0], a[1], a[2]]; break; case OPS.setFillRGBColor: fill = [a[0], a[1], a[2]]; break;
+      case OPS.constructPath: { let k = 0, x = 0, y = 0, sx = 0, sy = 0; const c = a[1], to = (u, v) => { const p = on(m, x, y), q = on(m, u, v); if (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > .3) path.push([p[0], p[1], q[0], q[1]]); x = u; y = v; };
+        for (const op of a[0]) { if (op === OPS.moveTo) { x = sx = c[k++]; y = sy = c[k++]; } else if (op === OPS.lineTo) to(c[k++], c[k++]); else if (op === OPS.rectangle) { const X = c[k++], Y = c[k++], w = c[k++], h = c[k++]; x = sx = X; y = sy = Y; to(X + w, Y); to(X + w, Y + h); to(X, Y + h); to(X, Y); } else if (op === OPS.curveTo) { k += 4; x = c[k++]; y = c[k++]; } else if (op === OPS.curveTo2 || op === OPS.curveTo3) { k += 2; x = c[k++]; y = c[k++]; } else if (op === OPS.closePath) to(sx, sy); } break; }
+      case OPS.stroke: case OPS.closeStroke: flush(0, stroke); path = []; break; case OPS.fill: case OPS.eoFill: flush(1, fill); path = []; break; case OPS.fillStroke: case OPS.eoFillStroke: case OPS.closeFillStroke: case OPS.closeEOFillStroke: flush(0, stroke); path = []; break; case OPS.endPath: path = []; break;
+    }
+  }
+  const texts = (await page.getTextContent()).items.filter(t => t.str?.trim()).map(t => { const n = times(view, t.transform), len = Math.hypot(n[0], n[1]) || 1, u = [n[0] / len, n[1] / len], size = Math.hypot(n[2], n[3]), up = [n[2] / (size || 1), n[3] / (size || 1)]; return { str: t.str.trim(), u, size, wide: t.width, at: [n[4] + u[0] * t.width / 2 + up[0] * size * .35, n[5] + u[1] * t.width / 2 + up[1] * size * .35] }; });
+  return { segs, texts };
+}
+
+// ---------- scale: what do the printed dimensions agree on? ----------
+export function scaleOf({ segs, texts }) {
+  const dims = texts.map(t => ({ ...t, ft: dimension(t.str) })).filter(t => t.ft && (Math.abs(t.u[0]) > .999 || Math.abs(t.u[1]) > .999)), votes = [];
+  // a grid of buckets, so each dimension only looks at the lines around it
+  const B = 60, grid = new Map(), put = (k, s) => { const l = grid.get(k); if (l) l.push(s); else grid.set(k, [s]); }; for (const s of segs) { const x0 = Math.floor(Math.min(s[0], s[2]) / B), x1 = Math.floor(Math.max(s[0], s[2]) / B), y0 = Math.floor(Math.min(s[1], s[3]) / B), y1 = Math.floor(Math.max(s[1], s[3]) / B); for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) put(x * 1e4 + y, s); }
+  for (const [n, d] of dims.entries()) {
+    const flat = Math.abs(d.u[0]) > .5, A = flat ? 0 : 1, O = 1 - A, near = d.size * 1.9 + 3, [s0, o0] = [d.at[A], d.at[O]], strip = new Set(), bo0 = Math.floor((o0 - near) / B), bo1 = Math.floor((o0 + near) / B);
+    const reach = Math.min(1400, d.ft * 80), ba = Math.floor((s0 - reach) / B), bb = Math.floor((s0 + reach) / B); for (let a = ba; a <= bb; a++) for (let o = bo0; o <= bo1; o++) for (const s of grid.get(flat ? a * 1e4 + o : o * 1e4 + a) || []) strip.add(s);
+    // the dimension line: runs along the text, close to it
+    const rows = []; for (const s of strip) if (Math.abs(s[O] - s[O + 2]) < .4 && Math.abs(s[A] - s[A + 2]) > 2 && Math.abs(s[O] - o0) < near) { const r = rows.find(r => Math.abs(r.o - s[O]) < .5); if (r) r.on.push(s); else rows.push({ o: s[O], on: [s] }); }
+    const found = new Map(); for (const r of rows) {
+      const lo = Math.min(...r.on.map(s => Math.min(s[A], s[A + 2]))), hi = Math.max(...r.on.map(s => Math.max(s[A], s[A + 2]))), stops = r.on.flatMap(s => [[s[A], 1], [s[A + 2], 1]]); // 1: only the end of a line, 0: crossed by an end mark, which counts for more
+      for (const s of strip) { const da = s[A + 2] - s[A], dd = s[O + 2] - s[O]; if (Math.abs(dd) < 1) continue; const t = (r.o - s[O]) / dd, past = Math.max(-t, t - 1) * Math.abs(dd); if (past < 1.5) { const p = s[A] + da * t; if (p > lo - 2 && p < hi + 2) stops.push([p, 0]); } }
+      stops.sort((a, b) => a[0] - b[0]); const own = []; for (const [v, loose] of stops) { const e = own.at(-1); if (e && v - e[0] <= .25) e[1] = Math.min(e[1], loose); else own.push([v, loose]); } const left = own.filter(v => v[0] < s0 - 1).slice(-8), right = own.filter(v => v[0] > s0 + 1).slice(0, 8);
+      for (const [a, x] of left) for (const [b, y] of right) { const len = b - a, off = Math.abs((a + b) / 2 - s0), poor = Math.min(1, off / len * 25) + (x + y) * .45; if (len > 6 && off < Math.max(4, len * .2)) { const key = Math.round(len * 4), had = found.get(key); if (!had || poor < had.poor) found.set(key, { n, ft: d.ft, len, per: len / d.ft, poor }); } }
+    }
+    votes.push(...found.values());
+  }
+  const titles = texts.map(t => /(\d+)?\s*(?:(\d+)\s*\/\s*(\d+))?\s*(?:"|”|″)\s*=\s*1\s*['’′]/.exec(t.str)).filter(Boolean).map(m => Object.assign([...m], { words: m[0].trim() + '-0"' })).map(m => Object.assign(new Number(72 * (m[3] ? (+m[1] && m[2] ? +m[1] : 0) + (m[2] ?? m[1]) / m[3] : +m[1])), { words: m.words })).filter(v => v > 1), said = titles.length ? +titles[0] : null;
+  // A drawing program draws dimensions exactly, so a true match is tight. Counting loose matches is no proof: on a busy sheet nearly any scale fits something.
+  const by = dims.map(() => []); for (const v of votes) if (v.per > 1 && v.per < 200) by[v.n].push(v);
+  const weigh = (per, wide = 1) => { const sd = Math.hypot(.12, .006 * per) * wide, who = []; let score = said && Math.abs(per / said - 1) < .004 ? .5 : 0, feet = 0; for (const l of by) { let top = 0, w = null; for (const v of l) { const r = (v.len - per * v.ft) / sd; if (r > 4 || r < -4) continue; const q = Math.exp(-.5 * r * r) * (1 - .4 * v.poor); if (q > top) { top = q; w = v; } } score += top; if (top > .12) { who.push(w); feet += w.ft; } } return { per, score: score + Math.min(.3, feet / 300), who }; };
+  const first = [], used = new Set(); for (const v of by.flat()) { const k = Math.round(Math.log(v.per) * 2500); if (!used.has(k)) { used.add(k); first.push(weigh(v.per, 2.5)); } } first.sort((a, b) => b.score - a.score);
+  const ends = []; for (const f of first) { if (ends.length > 11) break; let g = f; for (let i = 0; i < 4 && g.who.length; i++) g = weigh(g.who.reduce((s, w) => s + w.len * w.ft, 0) / g.who.reduce((s, w) => s + w.ft * w.ft, 0), i < 2 ? 1.7 : 1); if (g.who.length && !ends.some(e => Math.abs(e.per / g.per - 1) < .003)) ends.push(g); } // long dimensions count the most
+  ends.sort((a, b) => b.score - a.score); const best = ends[0], title = said, titleWords = titles[0]?.words || ''; if (!best) return { per: null, title, titleWords, dims: dims.length };
+  const clear = best.score - (ends[1]?.score || 0), sizes = new Set(best.who.map(w => w.ft.toFixed(2))).size, backed = title && Math.abs(best.per / title - 1) < .01, votesIn = best.who.length; // clear: how much better than any other scale
+  return { per: best.per, title, titleWords, dims: dims.length, votes: votesIn, clear, from: best.who.sort((a, b) => b.ft - a.ft).slice(0, 3).map(w => dims[w.n].str), sure: clear > Math.max(.5, votesIn * .1) && (sizes > 1 || !!backed) && votesIn >= Math.max(backed ? 1 : 2, Math.min(4, dims.length * .3)) };
+}
+
+// ---------- the room around a spot ----------
+// As-builts draw walls as two or more parallel lines a few inches apart, often in light gray, with gaps at the doors.
+const WALL = [.2, .98], DOOR = 4.3, FAR = 160; // feet
+function wallLines(segs, per, A, P) { // A 0: walls that run up and down the sheet, 1: across
+  const O = 1 - A, by = new Map(), reach = FAR * per; for (const s of segs) {
+    if (s[4] > .92 && !s[5] || Math.abs(s[A] - s[A + 2]) > .3 || Math.abs(s[A] - P[A]) > reach) continue; const a = Math.min(s[O], s[O + 2]), b = Math.max(s[O], s[O + 2]); if (b - a < .25 * per || b < P[O] - reach || a > P[O] + reach) continue;
+    const k = Math.round(s[A] * 3), l = by.get(k); if (l) l.bits.push([a, b]); else by.set(k, { v: s[A], bits: [[a, b]] });
+  }
+  const join = (bits, gap) => { bits.sort((a, b) => a[0] - b[0]); const u = []; for (const b of bits) { const e = u.at(-1); if (e && b[0] <= e[1] + gap) e[1] = Math.max(e[1], b[1]); else u.push([...b]); } return u; }, all = [...by.values()].sort((a, b) => a.v - b.v); for (const l of all) l.bits = join(l.bits, .15 * per);
+  // keep only the stretches that have a partner line a wall's thickness away
+  const out = []; for (const [i, l] of all.entries()) {
+    const both = []; for (const dir of [-1, 1]) for (let j = i + dir; all[j] && Math.abs(all[j].v - l.v) <= WALL[1] * per; j += dir) if (Math.abs(all[j].v - l.v) >= WALL[0] * per) for (const [a, b] of l.bits) for (const [c, d] of all[j].bits) { const p = Math.max(a, c), q = Math.min(b, d); if (q - p > .4 * per) both.push([p, q]); }
+    if (!both.length) continue; const solid = join(both, .15 * per), length = solid.reduce((s, b) => s + b[1] - b[0], 0); if (length > .8 * per) out.push({ v: l.v, solid });
+  }
+  // one wall is often drawn in pieces a fraction of an inch apart, so judge each line together with its close neighbors
+  return out.map((l, i) => { const near = l.solid.map(b => [...b]); for (const dir of [-1, 1]) for (let j = i + dir; out[j] && Math.abs(out[j].v - l.v) < .3 * per; j += dir) near.push(...out[j].solid.map(b => [...b])); const solid = join(near, .15 * per); return { v: l.v, own: l.solid.reduce((s, b) => s + b[1] - b[0], 0), solid, walled: join(solid, DOOR * per) }; }) // walled: with door openings closed up
+    .filter(l => l.walled.some(([p, q]) => q - p > 3.5 * per && p < P[O] + per && q > P[O] - per)) // a wall of this room runs past the spot. Most furniture does not
+    .filter((l, i, all) => { for (const dir of [-1, 1]) for (let j = i + dir; all[j] && Math.abs(all[j].v - l.v) < .22 * per; j += dir) if (all[j].own > l.own || all[j].own === l.own && dir < 0) return false; return true; }); // one line for each face of a wall
+}
+export function roomAt({ segs, texts }, per, x, y) {
+  const P = [x, y], V = wallLines(segs, per, 0, P), H = wallLines(segs, per, 1, P), part = (list, a, b) => list.reduce((s, [p, q]) => s + Math.max(0, Math.min(q, b) - Math.max(p, a)), 0) / (b - a);
+  const cover = (l, a, b) => { const w = part(l.walled, a, b); return w < .8 ? 0 : Math.min(w, part(l.solid, a, b) + .3); }; // mostly wall, and no more than doors in between
+  const less = (L, v) => L.filter(l => l.v < v - .5 * per).sort((a, b) => b.v - a.v).slice(0, 60), more = (L, v) => L.filter(l => l.v > v + .5 * per).sort((a, b) => a.v - b.v).slice(0, 60), T = less(H, y), B = more(H, y);
+  // a printed dimension backs up a side only when it is beside this room and runs the same way
+  const dims = texts.map(t => ({ ft: dimension(t.str), at: t.at, flat: Math.abs(t.u[0]) > .5 })).filter(d => d.ft), printed = (r, flat, v) => dims.some(d => d.flat === flat && Math.abs(d.ft - v) < .1 && (flat ? d.at[0] > r.x0 && d.at[0] < r.x1 && d.at[1] > r.y0 - 12 * per && d.at[1] < r.y1 + 12 * per : d.at[1] > r.y0 && d.at[1] < r.y1 && d.at[0] > r.x0 - 12 * per && d.at[0] < r.x1 + 12 * per));
+  // a storage aisle can look like a long thin room, so nothing longer than 6 to 1
+  let best = null; for (const l of less(V, x)) for (const r of more(V, x)) {
+    const w = (r.v - l.v) / per; if (w < 4.5 || w > FAR) continue; if (best && -Math.log(w * 3.5) * .5 + 5 < best.score) continue; const tops = T.map(t => [t, cover(t, l.v, r.v)]).filter(t => t[1] > .5), ends = B.map(b => [b, cover(b, l.v, r.v)]).filter(b => b[1] > .5);
+    for (const [t, ct] of tops) for (const [b, cb] of ends) { const h = (b.v - t.v) / per; if (h < 4.5) continue; const low = Math.min(ct, cb, cover(l, t.v, b.v), cover(r, t.v, b.v)); if (low < .62 || Math.max(w / h, h / w) > 6) continue; const box = { x0: l.v, x1: r.v, y0: t.v, y1: b.v }, match = +printed(box, true, w) + +printed(box, false, h), score = (match === 2 ? 3 : match * .6) + low * 1.6 - Math.log(w * h) * .5; if (!best || score > best.score) best = { ...box, score, w, h, low, match }; }
+  }
+  return best && { x0: best.x0, x1: best.x1, y0: best.y0, y1: best.y1, w: best.w, h: best.h, low: best.low, sure: best.match === 2 };
+}
+
+// ---------- columns: where the lettered and numbered grid lines cross ----------
+export function columnsAt({ segs, texts }, per) {
+  const marks = texts.filter(t => /^([A-Z]{1,2}|\d{1,2})(\.\d{1,2})?$/.test(t.str)), lines = [0, 1].map(A => { // A 0: lines that run up and down, with their labels in a row across the sheet
+    const O = 1 - A, found = []; for (const m of marks) {
+      if (marks.filter(o => Math.abs(o.at[O] - m.at[O]) < .7 * per && Math.abs(o.at[A] - m.at[A]) > 4 * per).length < 2) continue; // at least three labels in line
+      const by = new Map(); for (const s of segs) if (s[4] < .95 && Math.abs(s[A] - s[A + 2]) < .3 && Math.abs(s[A] - m.at[A]) < .8 * per) { const k = Math.round(s[A] * 2), l = by.get(k), b = [Math.min(s[O], s[O + 2]), Math.max(s[O], s[O + 2])]; if (l) l.bits.push(b); else by.set(k, { v: s[A], bits: [b] }); }
+      let best = null; for (const { v, bits } of by.values()) { bits.sort((a, b) => a[0] - b[0]); const runs = []; for (const b of bits) { const e = runs.at(-1); if (e && b[0] <= e[1] + 3.5 * per) e[1] = Math.max(e[1], b[1]); else runs.push([...b]); } for (const [a, b] of runs) { const off = Math.max(a - m.at[O], m.at[O] - b, Math.min(Math.abs(m.at[O] - a), Math.abs(m.at[O] - b))); if (b - a > 30 * per && off < 9 * per && (!best || b - a > best.b - best.a + 5 * per)) best = { v, a, b, name: m.str }; } }
+      if (best && !found.some(f => Math.abs(f.v - best.v) < 1.5 * per && Math.min(f.b, best.b) > Math.max(f.a, best.a))) found.push(best);
+    }
+    return found;
+  });
+  const out = []; for (const v of lines[0]) for (const h of lines[1]) if (h.v > v.a - per && h.v < v.b + per && v.v > h.a - per && v.v < h.b + per) out.push({ at: [v.v, h.v], name: h.name + v.name });
+  return { columns: out, across: lines[0].map(l => l.name), down: lines[1].map(l => l.name) };
+}

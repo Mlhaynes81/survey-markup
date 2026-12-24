@@ -6,6 +6,7 @@ import { reader, firstLook, secondLook, trouble, upright } from './find.js';
 import { compare, comparable, signature } from './compare.js';
 import { suggest, lacks, anchored, parseFeet, showFeet, roomOf, heightAt, columnsOf } from './suggest.js';
 import { inClaude, copyLink } from './export.js';
+import { linesOf, scaleOf, roomAt, columnsAt } from './readplan.js';
 
 const PINK = '#c9106f';
 
@@ -20,14 +21,36 @@ export function finder(A) { // A: what this file needs from app.js
   // ---------- 1. what the app must know first ----------
   const highOf = s => { const h = heightAt(S.job, s); return h ? showFeet(h) : ''; };
   function begin(spot, then) { setup = { spot, then, step: 'where', pts: [], cols: (S.job.cols || []).slice(), high: highOf(spot) }; S.spot = spot; S.mark = null; A.refresh(); }
-  // Makes sure these spots can be placed. Asks for what is missing, then carries on. False while it is asking.
-  function prepare(list, then) {
-    const s = list.find(s => lacks(S.job, s)) || (S.job.noRoom ? null : list.find(s => !anchored(S.job, s))); if (!s) return true;
-    if (lacks(S.job, s) === 'height') A.details(() => then(list)); else begin(s, () => then(list)); return false;
+  // The plan answers what it can by itself: scale from its printed dimensions, columns from its grid, rooms from its walls
+  let sheet = { id: null, lines: null };
+  async function lines() { const id = S.job.id; if (sheet.id !== id) { const page = await A.sheetPage(), l = await linesOf(page, window.pdfjsLib.OPS); sheet = { id, lines: l }; } return sheet.lines; }
+  async function readPlan() {
+    const j = S.job; if (!j || j.read && (j.read.cols != null || !j.scale)) return; let L; try { L = await lines(); } catch (e) { console.warn('The plan could not be read', e); if (S.job === j) j.read ??= { dims: 0 }; return; } if (S.job !== j) return;
+    if (!j.read) { const s = scaleOf(L); j.read = { dims: s.dims, votes: s.votes || 0, from: s.from || [], title: s.title, titleWords: s.titleWords }; if (!j.scale && s.sure) { j.scale = s.per; j.read.scale = true; } }
+    if (j.scale && j.read.cols == null) { const c = j.cols?.length ? [] : columnsAt(L, j.scale).columns; j.read.cols = c.length > 3 ? c.length : 0; if (j.read.cols) j.cols = c.map(o => o.at.map(v => Math.round(v * 10) / 10)); }
+    A.changed();
   }
+  const planText = () => { const j = S.job, r = j.read; if (!r) return ''; const got = [r.scale && `the scale, from ${many(r.votes, 'printed dimension')}`, r.cols && many(r.cols, 'column')].filter(Boolean); return (got.length ? `Read from the plan: ${got.join(', and ')}.` : j.scale ? '' : 'No dimensions could be read from this plan. It may be a scan.') + (r.scale && r.title && Math.abs(j.scale / r.title - 1) > .015 ? ` The title block says ${r.titleWords}, but the printed dimensions don't match that, so the dimensions were used.` : ''); };
+  // What these spots still need from the person, or null when the plan answered it all
+  async function missing(list) {
+    let s = list.find(s => lacks(S.job, s) === 'height'); if (s) return { spot: s, kind: 'height', title: 'Enter the ceiling height', text: 'The app needs it to place what Claude finds.' };
+    await readPlan(); s = list.find(s => lacks(S.job, s)); if (s) return { spot: s, kind: 'scale', title: 'Set the size of the plan', text: 'The app could not read the dimensions on this plan.' };
+    for (const s of list) {
+      if (roomOf(S.job, s) || s.noRoom || S.job.noRoom) continue; const r = await lines().then(L => roomAt(L, S.job.scale, s.x, s.y)).catch(() => null);
+      if (r?.sure) { (S.job.rooms ??= []).push({ id: A.uid(), x0: r.x0, x1: r.x1, y0: r.y0, y1: r.y1, auto: true }); A.changed(); } else if (r) return { spot: s, kind: 'confirm', room: r }; else if (!anchored(S.job, s)) return { spot: s, kind: 'outline', title: `Outline the room for spot ${s.n}`, text: 'The app could not find its walls on the plan. Things land much closer with an outline.' };
+    }
+    return null;
+  }
+  function ask(need, then) {
+    if (need.kind === 'height') return A.details(then); if (need.kind !== 'confirm') return begin(need.spot, then); const r = need.room;
+    setup = { spot: need.spot, then, step: 'confirm', pts: [[r.x0, r.y0], [r.x1, r.y1]], cols: [], high: highOf(need.spot) }; S.spot = null; S.mark = null; S.tab = 'photos'; A.refresh(); requestAnimationFrame(() => { view.resize(); view.place({ k: Math.min(view.cw / (r.x1 - r.x0), view.ch / (r.y1 - r.y0)) * .55, cx: (r.x0 + r.x1) / 2, cy: (r.y0 + r.y1) / 2 }); }); // close enough to judge
+  }
+  // True when these spots can be placed. Otherwise it asks, and carries on after the answer.
+  async function prepare(list, then) { const need = await missing(list); if (need) ask(need, () => then(list)); return !need; }
   const steps = {
+    confirm: () => `<p class="lead">Is this the room around spot ${setup.spot.n}?</p><p class="fine" id="fSize">${sizeText()}</p><div class="row"><button class="big" data-do="fYes">Yes</button><button class="quiet" data-do="fOther">No</button></div><p id="fWrong" class="danger" role="alert"></p>`,
     where: () => `<p class="lead">${S.job.scale ? `Outline the room around spot ${setup.spot.n}` : 'Set the size of the plan'}</p><p class="fine">${S.job.scale ? 'This lets the app match the room\'s corners in your photos to the plan, so things land much closer.' : 'Outlining the room works best. It sets the scale and helps things land in the right place.'}</p>
-      <div class="row"><button class="big" data-do="fRoom">Outline the room</button><button class="quiet" data-do="fOpen">${S.job.scale ? 'Mark columns' : 'Use a dimension'}</button></div><div class="row"><button class="quiet grow" data-do="${S.job.scale ? 'fNoRoom' : 'fCancel'}">${S.job.scale ? 'Skip. Places will be rougher' : 'Cancel'}</button></div>`,
+      <div class="row"><button class="big" data-do="fRoom">Outline the room</button><button class="quiet" data-do="fOpen">${S.job.scale ? 'Mark columns' : 'Use a dimension'}</button></div>${!S.job.scale && S.job.read?.title ? `<div class="row"><button class="quiet grow" data-do="fTitle">Use the title block: ${esc(S.job.read.titleWords)}</button></div><p class="fine">Only if this PDF was never resized.</p>` : ''}<div class="row"><button class="quiet grow" data-do="${S.job.scale ? 'fNoRoom' : 'fCancel'}">${S.job.scale ? 'Skip. Places will be rougher' : 'Cancel'}</button></div>`,
     room: () => setup.pts.length < 2 ? `<p class="lead">${setup.pts.length ? 'Now tap the opposite inside corner.' : 'Tap one inside corner of this room on the plan.'}</p><p class="fine">Zoom in first. You can drag a corner to fix it.</p>`
       : `<p class="lead">Check the room</p><div class="fields">${S.job.scale ? '' : `<label>Left to right on the plan<input id="fWide" inputmode="text" placeholder="e.g. 10'-0&quot;" value="${esc(setup.wide || '')}"></label>`}<label class="${S.job.scale ? 'wide' : ''}">Ceiling height here<input id="fHigh" placeholder="e.g. 9'-0&quot;" value="${esc(setup.high || '')}"></label></div>
         <p class="fine" id="fSize">${sizeText()}</p>${doneRow()}`,
@@ -39,7 +62,7 @@ export function finder(A) { // A: what this file needs from app.js
   const doneRow = (t = 'Done') => `<div class="row"><button class="big" data-do="fDone">${t}</button><button class="quiet" data-do="fCancel">Cancel</button></div><p id="fWrong" class="danger" role="alert"></p>`;
   function sizeText() {
     if (setup.pts.length < 2) return ''; const [a, b] = setup.pts, w = Math.abs(a[0] - b[0]), h = Math.abs(a[1] - b[1]), wide = parseFeet(setup.wide), ft = S.job.scale || (wide && w / wide);
-    return ft ? `The outline measures ${showFeet(w / ft)} by ${showFeet(h / ft)}. Drag a corner if that is wrong.` : 'The width sets the scale of the plan.';
+    return ft ? `${setup.step === 'confirm' ? 'Found on the plan:' : 'The outline measures'} ${showFeet(w / ft)} by ${showFeet(h / ft)}. Drag a corner if that is wrong.` : 'The width sets the scale of the plan.';
   }
   function finishStep() {
     const wrong = t => { document.getElementById('fWrong').textContent = t; }, j = S.job, s = setup, high = parseFeet(s.high), wide = parseFeet(s.wide);
@@ -55,7 +78,7 @@ export function finder(A) { // A: what this file needs from app.js
   // ---------- 2. Claude reads the photos ----------
   async function find(list) {
     if (reading) return; const ai = await reader(); if (!ai && inClaude()) return elsewhere();
-    if (!prepare(list, find)) return;
+    if (!await prepare(list, find)) return;
     if (!ai) return A.toClaude(); // typed in on site, with no signal
     if (!S.job.readOk) return A.dialog(`<h2>Let Claude read these photos?</h2><p>The photos from ${list.length ? many(list.length, 'spot') : 'this job'} are sent to Claude on your own Claude account, and count toward its usage. The plan is not sent.</p><p>Make sure that's allowed for this client's job.</p><div class="row"><button class="big" data-do="yes">Read the photos</button><button class="quiet grow" data-do="no">Not now</button></div>`, { no: A.closeDialog, yes: () => { S.job.readOk = true; A.save(); A.closeDialog(); find(list); } });
     const job = S.job, stop = new AbortController(); reading = { text: 'Getting the photos ready…', stop }; S.spot = null; now = null; A.refresh(); const say = t => { if (reading) { reading.text = t; if (S.job === job) A.refresh(); } };
@@ -122,14 +145,14 @@ export function finder(A) { // A: what this file needs from app.js
     fFind() { find([S.spot]); }, fFindAll() { find(S.job.spots.filter(s => unread(s).length)); }, fCompare() { find([]); }, fCheck() { check(); }, fStop() { reading?.stop.abort(); reading = null; stale = true; A.save(); A.refresh(); },
     fSetup() { const r = roomOf(S.job, S.spot); setup = r ? { spot: S.spot, step: 'room', old: r.id, pts: [[r.x0, r.y0], [r.x1, r.y1]], cols: [], high: highOf(S.spot) } : { spot: S.spot, step: 'where', pts: [], cols: (S.job.cols || []).slice(), high: highOf(S.spot) }; A.refresh(); },
     fAgain() { A.dialog(`<h2>Read spot ${S.spot.n} again?</h2><p>This asks Claude again and replaces what it found here. Marks you already added stay on the plan.</p><div class="row"><button class="big" data-do="yes">Read again</button><button class="quiet grow" data-do="no">Cancel</button></div>`, { no: A.closeDialog, yes: () => { const s = S.spot; A.closeDialog(); A.remember(); delete s.found; for (const k of Object.keys(S.job.decided || {})) if (k.startsWith(s.id)) delete S.job.decided[k]; stale = true; find([s]); } }); },
-    fRoom() { Object.assign(setup, { step: 'room', pts: [] }); A.refresh(); }, fOpen() { Object.assign(setup, { step: S.job.scale ? 'cols' : 'scale', pts: [] }); A.refresh(); }, fDone: finishStep, fNoRoom() { const { spot, then } = setup; S.job.noRoom = true; setup = null; A.changed(); then?.(spot); }, fCancel() { setup = null; A.refresh(); },
+    fRoom() { Object.assign(setup, { step: 'room', pts: [] }); A.refresh(); }, fOpen() { Object.assign(setup, { step: S.job.scale ? 'cols' : 'scale', pts: [] }); A.refresh(); }, fDone: finishStep, fYes() { setup.step = 'room'; finishStep(); if (setup) setup.step = 'confirm'; }, fOther() { const { spot, then } = setup; begin(spot, then); }, fTitle() { const { then, spot } = setup; S.job.scale = S.job.read.title; setup = null; A.changed(); then ? then(spot) : readPlan(); }, fNoRoom() { const { spot, then } = setup; spot.noRoom = true; setup = null; A.changed(); then?.(spot); }, fCancel() { setup = null; A.refresh(); },
     fAdd() { decide('added'); }, fNo() { decide('no'); }, fSkip() { step(1); }, fClose() { S.checking = false; A.refresh(); },
     fSaw() { report(S.spot ? [S.spot] : S.job.spots.filter(s => s.found)); },
     async fPic() { const o = current(); if (!o) return; const c = document.createElement('canvas'); c.width = c.height = 1000; A.dialog(`<div id="fBig"></div><p><b>${esc(labelOf(o))}</b><br><span class="fine" style="color:#b9c3c9">${esc(where(o))}</span></p><div class="row"><button class="quiet grow" data-do="no">Close</button></div>`, { no: A.closeDialog }, 'photo'); document.getElementById('fBig').append(c); crop(c, o, .42); },
   };
 
   return {
-    acts, begin, find, unread: () => S.job.spots.some(s => unread(s).length), prepare, unready: () => { const has = S.job.spots.filter(s => unread(s).length), a = has.find(s => lacks(S.job, s)); if (a) return { spot: a, ...(lacks(S.job, a) === 'height' ? { title: 'Enter the ceiling height', text: 'The app needs it to place what Claude finds.' } : { title: 'Set the size of the plan', text: 'The app needs it to place what Claude finds.' }) }; const b = !S.job.noRoom && has.find(s => !anchored(S.job, s)); return b ? { spot: b, title: `Outline the room for spot ${b.n}`, text: 'Things land much closer when the app can match the room to your photos.' } : null; }, get busy() { return !!setup || !!reading || !!S.checking; }, get setup() { return setup; }, fresh() { stale = true; }, reset() { stale = true; moved = new Map(); setup = null; now = null; S.checking = false; if (reading) { reading.stop.abort(); reading = null; } pics.forEach(p => p.close?.()); pics.clear(); },
+    acts, begin, find, unread: () => S.job.spots.some(s => unread(s).length), readPlan, planText, missing, ask, prepare, get busy() { return !!setup || !!reading || !!S.checking; }, get setup() { return setup; }, fresh() { stale = true; }, reset() { stale = true; moved = new Map(); setup = null; now = null; S.checking = false; if (reading) { reading.stop.abort(); reading = null; } pics.forEach(p => p.close?.()); pics.clear(); },
     panel() { // takes over the bottom panel while something is going on
       if (reading) return `<p class="lead">Claude is reading the photos</p><p role="status">${esc(reading.text)}</p><progress></progress><div class="row"><button class="quiet grow" data-do="fStop">Stop</button></div>`;
       if (setup) return steps[setup.step](); if (S.checking) return checkPanel(); return null;
@@ -145,7 +168,7 @@ export function finder(A) { // A: what this file needs from app.js
       const u = S.job.spots.filter(s => unread(s).length), w = waiting().length, old = !u.length && comparable(S.job) && S.job.cross?.of !== signature(S.job);
       return (w ? `<div class="row"><button class="big" data-do="fCheck">Check ${many(w, 'found item')}</button></div>` : '') + (u.length ? `<div class="row"><button class="${w ? 'quiet grow' : 'big'}" data-do="fFindAll">Find items in ${u.length > 1 ? `photos from ${u.length} spots` : `photos from spot ${u[0].n}`}</button></div>` : old ? `<div class="row"><button class="${w ? 'quiet grow' : 'big'}" data-do="fCompare">Compare the photos from all spots</button></div>` : '');
     },
-    undoStep() { if (!setup) return false; if (setup.step === 'cols' && setup.cols.length) setup.cols.pop(); else if (setup.pts.length) setup.pts.pop(); else setup = null; A.refresh(); return true; },
+    undoStep() { if (!setup) return false; if (setup.step === 'confirm') setup = null; else if (setup.step === 'cols' && setup.cols.length) setup.cols.pop(); else if (setup.pts.length) setup.pts.pop(); else setup = null; A.refresh(); return true; },
     tap(x, y, sx, sy) {
       if (reading) return true;
       if (setup) {
@@ -165,7 +188,7 @@ export function finder(A) { // A: what this file needs from app.js
       if (!S.job) return; const dotAt = (p, r) => { const [x, y] = [p[0] * v.k + v.x, p[1] * v.k + v.y]; g.beginPath(); g.arc(x, y, r, 0, 7); };
       if (setup) {
         g.save(); g.strokeStyle = g.fillStyle = PINK; g.lineWidth = 3;
-        if (setup.step === 'room' && setup.pts.length === 2) { const [a, b] = setup.pts.map(p => [p[0] * v.k + v.x, p[1] * v.k + v.y]); g.globalAlpha = .1; g.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); g.globalAlpha = 1; g.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); }
+        if ((setup.step === 'room' || setup.step === 'confirm') && setup.pts.length === 2) { const [a, b] = setup.pts.map(p => [p[0] * v.k + v.x, p[1] * v.k + v.y]); g.globalAlpha = .1; g.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); g.globalAlpha = 1; g.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); }
         if (setup.step === 'scale' && setup.pts.length === 2) { g.beginPath(); for (const p of setup.pts) g.lineTo(p[0] * v.k + v.x, p[1] * v.k + v.y); g.stroke(); }
         if (!v.lens) for (const p of setup.step === 'cols' ? setup.cols : setup.pts) { dotAt(p, 9); g.fillStyle = '#fff'; g.fill(); g.stroke(); } g.restore(); return;
       }

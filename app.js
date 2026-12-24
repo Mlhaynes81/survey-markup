@@ -85,7 +85,7 @@ async function openJob(id, page) {
       const c = await drawSheet(await sheetPage(), sheetScale(job.sheet)); await c.done; if (S.job !== job) return;
       view.setSheet(c, job.sheet); c.toBlob(b => b && store.putFile(id + '/sheet', b).catch(() => {}), 'image/png');
     }
-    busy(''); const look = recall.get('look'); if (look?.job === id && view.cw) view.place(look);
+    busy(''); setTimeout(() => { if (S.job === job) F.readPlan(); }, 400); const look = recall.get('look'); if (look?.job === id && view.cw) view.place(look);
   } catch (e) { console.error(e); busy(e.message || 'The plan could not be drawn.'); }
   const wanted = new Set(job.spots.flatMap(s => [...Object.values(s.shots), ...(s.extra || [])].map(p => p.id))); // photos from deleted spots or retakes, past the point of undo
   for (const k of await store.fileKeys(id)) if (/\/[pt]\//.test(k) && !wanted.has(k.split('/').pop())) store.deleteFile(k).catch(() => {});
@@ -247,7 +247,7 @@ function panel() {
 
 function photoPanel() {
   const s = S.spot, j = S.job;
-  if (!s) return `<p class="lead">Tap the plan where you're standing.</p><p class="fine">${j.spots.length ? `${many(j.spots.length, 'spot')} and ${many(photosIn(j), 'photo')} so far. Two or more spots per room place things best.` : 'Then take photos of everything overhead.'}</p>${F.idlePart()}<div class="row"><button class="quiet grow" data-do="info">${j.ceil ? `Job details: ${showFeet(j.ceil)} ceiling` : '<span class="need">Enter the ceiling height</span>'}</button></div>`;
+  if (!s) return `<p class="lead">Tap the plan where you're standing.</p><p class="fine">${j.spots.length ? `${many(j.spots.length, 'spot')} and ${many(photosIn(j), 'photo')} so far. Two or more spots per room place things best.` : 'Then take photos of everything overhead.'}</p>${F.idlePart()}<div class="row"><button class="quiet grow" data-do="info">${j.ceil ? `Job details: ${showFeet(j.ceil)} ceiling` : '<span class="need">Enter the ceiling height</span>'}</button></div>${F.planText() ? `<p class="fine">${esc(F.planText())}</p>` : ''}`;
   const keys = keysOf(s);
   return `<div class="row"><b class="lead grow">Spot ${s.n}</b><button data-do="spotDelete" class="danger">Delete</button><button data-do="spotDone" class="quiet">${keys.length ? 'Done' : 'Close'}</button></div>
     ${keys.length ? `<div class="strip" role="group" aria-label="Photos"><button data-do="shoot" class="add">Take more</button>${keys.map(k => `<button data-do="look" data-arg="${k}"><img data-thumb="${esc(shotOf(s, k).id)}" alt="${nameOf(s, k)}"></button>`).join('')}</div>`
@@ -342,7 +342,7 @@ function details(then) {
 }
 
 // ---------- finding items in photos ----------
-const F = finder({ S, view, esc, many, uid, refresh, changed, remember, save, toast, dialog, closeDialog, reveal: (p, pad) => reveal(p, pad), toClaude, details: then => details(then), typed: (l, t) => typed(l, t) });
+const F = finder({ S, view, esc, many, uid, refresh, changed, remember, save, toast, dialog, closeDialog, reveal: (p, pad) => reveal(p, pad), toClaude, sheetPage: () => sheetPage(), details: then => details(then), typed: (l, t) => typed(l, t) });
 
 // ---------- camera ----------
 const cam = new Cam($('video')), aim = new Aim();
@@ -430,10 +430,11 @@ async function make(kind) {
 }
 
 // The phone copy cannot reach Claude, and no web page can put a file into another one. So: save the job, open the Claude page, pick the file there.
-function toClaude() {
-  const need = F.unready(); if (need) return dialog(`<h2>${need.title}</h2><p>${need.text} You can do it now without a signal.</p><div class="row"><button class="big" data-do="add">Do it now</button><button class="quiet" data-do="skip">Export anyway</button></div>`, { add: () => { closeDialog(); S.tab = 'photos'; F.prepare([need.spot], toClaude); }, skip: () => make('claude') });
-  if (S.job.spots.some(photosAt)) return make('claude');
-  dialog(`<h2>Take photos first</h2><p>Claude marks up the plan from the photos at each spot, and this job has none yet.</p><div class="row"><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog });
+async function toClaude() {
+  const list = S.job.spots.filter(photosAt); if (!list.length) return dialog(`<h2>Take photos first</h2><p>Claude marks up the plan from the photos at each spot, and this job has none yet.</p><div class="row"><button class="quiet grow" data-do="close">Close</button></div>`, { close: closeDialog });
+  dialog('<h2>Reading the plan…</h2><p class="fine">A big as-built can take a few seconds.</p>', {}); const need = await F.missing(list); if (!need) return make('claude');
+  if (need.kind === 'confirm') { closeDialog(); return F.ask(need, toClaude); }
+  dialog(`<h2>${need.title}</h2><p>${need.text} You can do it now without a signal.</p><div class="row"><button class="big" data-do="add">Do it now</button><button class="quiet" data-do="skip">Export anyway</button></div>`, { add: () => { closeDialog(); S.tab = 'photos'; F.ask(need, toClaude); }, skip: () => make('claude') });
 }
 function handOver(file, about) {
   const tell = t => { const p = $('saved'); if (p) p.textContent = t; };

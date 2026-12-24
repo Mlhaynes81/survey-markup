@@ -20,7 +20,9 @@ export const heightAt = (job, s) => roomOf(job, s)?.ceil ?? s.ceil ?? job.ceil ?
 export const columnsOf = job => [...(job.cols || []), ...job.marks.filter(m => m.layer === 'structure' && m.type === 'column').map(m => m.pts[0])];
 // What is still needed before photos can be turned into places. A room outline or columns make it much closer, but are not required.
 export const lacks = (job, s) => !job.scale ? 'scale' : !heightAt(job, s) ? 'height' : null;
-export const anchored = (job, s) => !!roomOf(job, s) || columnsOf(job).length > 1;
+// The columns a photo from this spot could show: the nearest ones, because a big as-built has a hundred
+const columnsNear = (job, s) => columnsOf(job).map(c => [Math.hypot(c[0] - s.x, c[1] - s.y) / job.scale, c]).filter(c => c[0] < 70).sort((a, b) => a[0] - b[0]).slice(0, 24).map(c => c[1]);
+export const anchored = (job, s) => !!roomOf(job, s) || columnsNear(job, s).length > 1;
 
 /* Photos taken in one go share one unknown: which way the person faced. Each such set is a station.
    The phone notes its own angles while the person just takes photos. A photo without them is a station by itself. */
@@ -40,7 +42,7 @@ function lockStation(job, { s, keys, first }, marks = []) {
     // photos are always shown to Claude upright, so only the leftover roll counts
     return { w, h, f: focalOf(w, h, p.mm || 25.5), head: head + turnOf(s, k), tilt: has ? p.tilt : c?.tilt ?? (k[0] === 'x' ? 20 : 35), roll: has && p.roll != null ? p.roll - 90 * Math.round(p.roll / 90) : 0, guess: !has, sdTilt: c?.tilt != null ? 10 : 18, sdTurn: k[0] === 'x' ? 2 : 25, corners: f.corners || [], edges: f.edges || [], columns: f.columns || [] };
   });
-  const L = lock({ cam: [s.x / ft, -s.y / ft], H, photos, marks, reach, sdHead, room: r && { x0: r.x0 / ft, x1: r.x1 / ft, y0: -r.y1 / ft, y1: -r.y0 / ft }, columns: columnsOf(job).map(c => [c[0] / ft, -c[1] / ft]), sdF: keys.some(k => shotOf(s, k).mm) ? .03 : .08, sdH: .45 });
+  const L = lock({ cam: [s.x / ft, -s.y / ft], H, photos, marks, reach, sdHead, room: r && { x0: r.x0 / ft, x1: r.x1 / ft, y0: -r.y1 / ft, y1: -r.y0 / ft }, columns: columnsNear(job, s).map(c => [c[0] / ft, -c[1] / ft]), sdF: keys.some(k => shotOf(s, k).mm) ? .03 : .08, sdH: .45 });
   L.keys = keys; L.tied = L.used.corner + L.used.edge + L.used.column; L.blind = blind && (L.tied + L.used.mark < 3 || L.unsure); return L;
 }
 
