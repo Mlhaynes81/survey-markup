@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Survey markup</title>
-<meta name="claude:search" content="A phone app for marking up a building plan on site. Load a PDF plan, type the ceiling height, tap where you are standing and take photos in any direction. Claude finds items in the photos and compares the photos from every spot, and the app works out where things go on the plan, for the person to confirm. Mark sprinkler piping, fire alarm devices, structure, ducts, refrigeration lines, conduit and other obstructions on separate layers, then export the layers you choose to PDF. A black, white and bright pink field tool, also known as a site survey or plan markup app.">
+<meta name="claude:search" content="Turns a site survey into a marked-up building plan. A phone app gathers the survey: load a PDF plan, tap where you are standing, take photos in any direction around the building, then type the ceiling height and any sprinkler details. This page opens the exported file, Claude reads and compares the photos from every spot, and the plan comes back marked up with sprinklers, fire alarm devices, ducts, structure and other obstructions, ready to download as a PDF. A black, white and bright pink field tool, also known as a site survey or as-built markup app.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#14191d">
 <link rel="manifest" href="manifest.webmanifest">
@@ -13,54 +13,46 @@
 </head>
 <body>
 
-<main id="jobs" class="screen">
+<main id="home" class="screen">
   <div class="cover">
-    <svg viewBox="0 0 360 190" aria-hidden="true">
-      <g fill="none" stroke="#5a656d" stroke-width="2">
-        <path d="M24 30H336V172H24ZM24 96H92M128 96H214V30M214 130V172M268 96H336"/>
-        <path d="M60 30v142M116 30v142M172 30v142M228 30v142M284 30v142" stroke="#2f383e" stroke-width="1.5"/>
-      </g>
-      <g fill="#ff3d97">
-        <path d="M172 138 118 84A76 76 0 0 1 143.500 67.500Z" opacity=".5"/><path d="M172 138 146 66A76 76 0 0 1 198 66Z" opacity=".85"/><path d="M172 138 200.500 67.500A76 76 0 0 1 226 84Z" opacity=".5"/>
-        <circle cx="172" cy="138" r="13"/>
-      </g>
-      <text x="172" y="143.500" text-anchor="middle" font-size="15" font-weight="800" font-family="Arial,sans-serif" fill="#14191d">1</text>
-      <path d="M40 48H320" stroke="#7d9bff" stroke-width="5" fill="none"/><path d="M88 48V160M256 48V160" stroke="#7d9bff" stroke-width="2.500" fill="none"/>
+    <svg viewBox="0 0 360 170" aria-hidden="true">
+      <g fill="none" stroke="#5a656d" stroke-width="2"><path d="M24 14H336V156H24ZM24 80H92M128 80H214V14M214 114V156M268 80H336"/></g>
+      <g fill="#ff3d97"><g opacity=".32"><path d="M66 118 34 96A39 39 0 0 1 60 79ZM66 118 88 86A39 39 0 0 1 105 114Z"/><path d="M172 116 140 98A37 37 0 0 1 162 80ZM172 116 184 80A37 37 0 0 1 206 100Z"/><path d="M290 48 262 70A36 36 0 0 1 256 38ZM290 48 312 76A36 36 0 0 1 280 82Z"/></g><circle cx="66" cy="118" r="12"/><circle cx="172" cy="116" r="12"/><circle cx="290" cy="48" r="12"/></g>
+      <g font-size="14" font-weight="800" font-family="Arial,sans-serif" fill="#14191d" text-anchor="middle"><text x="66" y="123">1</text><text x="172" y="121">2</text><text x="290" y="53">3</text></g>
     </svg>
     <h1>Survey markup</h1>
-    <p id="intro">Load a plan, tap where you're standing, and take photos. Claude finds what's overhead, and the app places it on the plan.</p>
-    <label class="big" for="pick">New job from a PDF</label>
+    <p id="intro">Walk the building, take photos, and let Claude mark up the plan.</p>
+    <label class="big" for="pick" id="pickLabel">Upload a plan (PDF)</label>
     <input id="pick" type="file" accept="application/pdf,.pdf" class="gone">
-    <label class="plain" for="openZip">Open a saved job</label>
-    <input id="openZip" type="file" class="gone">
+    <label class="big" for="openFile" id="openLabel" hidden>Open the file from your phone</label>
+    <input id="openFile" type="file" class="gone">
     <claude-share></claude-share>
   </div>
   <div class="below">
     <p id="notice" class="notice" role="status" hidden></p>
+    <h2 id="listTitle" hidden>Your surveys</h2>
     <ul id="jobList" class="jobs"></ul>
-    <p class="fine">Plans and photos stay on this device. Export a job to keep a copy somewhere safe. <span id="signal"></span></p>
+    <p class="fine" id="foot"></p>
   </div>
 </main>
 
 <main id="pages" class="screen" hidden>
-  <header class="bar"><button id="pagesBack" class="plain">Cancel</button><b>Pick the sheet</b></header>
+  <header class="bar"><button id="pagesBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b>Which sheet?</b></header>
   <div id="pageGrid" class="sheets"></div>
 </main>
 
-<main id="plan" class="screen" hidden>
-  <header class="bar">
-    <button id="back" class="plain">Jobs</button><b id="jobName"></b>
-    <button id="undo" class="plain">Undo</button><button id="export" class="solid">Export</button>
-  </header>
-  <div class="stage">
-    <canvas id="cv" aria-label="Plan. Tap to place, drag to move, pinch to zoom."></canvas>
-    <button id="fit" class="float">Whole sheet</button>
-    <p id="busy" class="busy" role="status" hidden></p>
+<main id="survey" class="screen" hidden>
+  <header class="bar"><button id="back" aria-label="Back to the list"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b id="jobName"></b><button id="undo" class="plain">Undo</button></header>
+  <nav id="steps" class="steps3" aria-label="Steps"><button data-step="photos"><i>1</i>Photos</button><button data-step="details"><i>2</i>Details</button><button data-step="export"><i>3</i>Export</button></nav>
+  <div id="planStep" class="planStep">
+    <div class="stage">
+      <canvas id="cv" aria-label="Plan. Tap to place, drag to move, pinch to zoom."></canvas>
+      <button id="fit" class="float" aria-label="Show the whole sheet"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <p id="busy" class="busy" role="status" hidden></p>
+    </div>
+    <section id="panel" class="panel" aria-live="polite"></section>
   </div>
-  <section id="panel" class="panel" aria-live="polite"></section>
-  <nav class="tabs" aria-label="Tools">
-    <button data-tab="photos">Photos</button><button data-tab="mark">Mark up</button><button data-tab="layers">Layers</button>
-  </nav>
+  <div id="page" class="page" hidden></div>
 </main>
 
 <main id="camera" class="screen" hidden>

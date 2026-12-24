@@ -15,8 +15,8 @@ export function parseFeet(text) {
 }
 export const showFeet = v => { let i = Math.round(v * 12); return `${Math.floor(i / 12)}'-${i % 12}"`; };
 
-export const roomOf = (job, s) => (job.rooms || []).find(r => s.x > r.x0 - job.scale && s.x < r.x1 + job.scale && s.y > r.y0 - job.scale && s.y < r.y1 + job.scale) || null;
-export const heightAt = (job, s) => roomOf(job, s)?.ceil ?? s.ceil ?? job.ceil ?? null;
+export const roomOf = (job, s) => (job.rooms || []).find(r => !r.bad && s.x > r.x0 - job.scale && s.x < r.x1 + job.scale && s.y > r.y0 - job.scale && s.y < r.y1 + job.scale) || null;
+export const heightAt = (job, s) => s.ceil ?? roomOf(job, s)?.ceil ?? job.ceil ?? null;
 export const columnsOf = job => [...(job.cols || []), ...job.marks.filter(m => m.layer === 'structure' && m.type === 'column').map(m => m.pts[0])];
 // What is still needed before photos can be turned into places. A room outline or columns make it much closer, but are not required.
 export const lacks = (job, s) => !job.scale ? 'scale' : !heightAt(job, s) ? 'height' : null;
@@ -70,6 +70,9 @@ let kept = { key: '', stations: [] };
 function settle(job) {
   const key = JSON.stringify([job.scale, job.ceil, job.rooms, columnsOf(job), job.cross, job.spots.map(s => [s.id, s.x, s.y, s.dir, s.faced, s.ceil, s.shots, s.extra, s.found])]); if (kept.key === key) { for (const st of kept.stations) st.s = job.spots.find(s => s.id === st.s.id); return kept.stations; }
   const cross = job.cross || {}, stations = []; for (const s of job.spots) if (s.found && !lacks(job, s)) for (const st of stationsOf(s)) if (st.keys.some(k => s.found[k])) stations.push({ ...st, L: lockStation(job, st) });
+  for (const r of job.rooms || []) { // a guessed room has to fit the corners seen in the photos, or it is dropped
+    if (!r.guess || r.bad) continue; const mine = stations.filter(st => roomOf(job, st.s) === r), seen = mine.reduce((n, st) => n + st.L.seen, 0), fit = mine.reduce((n, st) => n + st.L.tied, 0); if (seen >= 4 && fit < seen * .4) { r.bad = true; for (const st of mine) st.L = lockStation(job, st); }
+  }
   // ---- the cross reference: a thing seen from two or more spots ties those photos to each other, so let each spot be corrected by the others
   const ties = (cross.same || []).map(keys => keys.map(key => { const [sid, k, n] = key.split('.'), st = stations.find(t => t.s.id === sid && t.keys.includes(k)), it = st?.s.found[k]?.items[+n.slice(1)]; return it && { st, i: st.keys.indexOf(k), it, key }; }).filter(Boolean)).filter(t => new Set(t.map(v => v.st)).size > 1);
   const sight = v => { const at = place(v.st.L, v.i, v.it.uv); return at && { L: v.st.L, i: v.i, uv: v.it.uv, x: at.x, y: at.y }; };
@@ -80,7 +83,7 @@ function settle(job) {
     }
     if (marks.length) st.L = lockStation(job, st, marks);
   }
-  kept = { key, stations }; return stations;
+  kept = { key: JSON.stringify([job.scale, job.ceil, job.rooms, columnsOf(job), job.cross, job.spots.map(s => [s.id, s.x, s.y, s.dir, s.faced, s.ceil, s.shots, s.extra, s.found])]), stations }; return stations;
 }
 
 /* All suggestions for a job, by discipline, with doubtful ones last. Each: { id, keys, layer, type, pts (sheet points), give (feet), sure (0-100), doubt, seen: [{ spot, k, uv }], high (feet above floor) }

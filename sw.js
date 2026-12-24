@@ -1,8 +1,8 @@
 // Keeps the whole app on the phone so it opens on a job site with no signal.
 // Change VERSION whenever any app file changes, or phones keep using the old copy.
-const VERSION = 'survey-markup 2026-12-23.12';
+const VERSION = 'survey-markup 2026-12-23.13';
 const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/';
-const FILES = ['./', 'app.css', 'app.js', 'store.js', 'plan.js', 'layers.js', 'camera.js', 'export.js', 'finder.js', 'find.js', 'suggest.js', 'compare.js', 'readplan.js', 'locate.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+const FILES = ['./', 'app.css', 'app.js', 'store.js', 'plan.js', 'layers.js', 'camera.js', 'export.js', 'markup.js', 'find.js', 'suggest.js', 'compare.js', 'readplan.js', 'locate.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   CDN + 'pdf.js/3.11.174/pdf.min.js', CDN + 'pdf.js/3.11.174/pdf.worker.min.js', CDN + 'pdf-lib/1.17.1/pdf-lib.min.js'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

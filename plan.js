@@ -85,13 +85,13 @@ export class PlanView {
     this.dpr = Math.min(window.devicePixelRatio || 1, 3); this.cw = r.width; this.ch = r.height;
     const w = Math.round(r.width * this.dpr), h = Math.round(r.height * this.dpr);
     if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
-    if (this.W && !this.fitted) this.fit(); else this.paintNow();
+    if (this.W && (!this.fitted || this.whole)) this.fit(); else this.paintNow(); // whole: still showing the whole sheet, so keep doing that
   }
   fit() {
-    this.k = this.minK = Math.min(this.cw / this.W, this.ch / this.H) * .97; this.fitted = true;
+    this.k = this.minK = Math.min(this.cw / this.W, this.ch / this.H) * .97; this.fitted = this.whole = true;
     this.x = (this.cw - this.W * this.k) / 2; this.y = (this.ch - this.H * this.k) / 2; this.paint(); this.sharpen();
   }
-  place(v) { this.k = v.k; this.x = this.cw / 2 - v.cx * v.k; this.y = this.ch / 2 - v.cy * v.k; this.fitted = true; this.hold(); this.paint(); this.sharpen(); }
+  place(v) { this.k = v.k; this.x = this.cw / 2 - v.cx * v.k; this.y = this.ch / 2 - v.cy * v.k; this.fitted = true; this.whole = false; this.hold(); this.paint(); this.sharpen(); }
   get spot() { const [cx, cy] = this.toSheet(this.cw / 2, this.ch / 2); return { k: this.k, cx, cy }; }
   local(e) { const r = this.cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
   toSheet(sx, sy) { return [(sx - this.x) / this.k, (sy - this.y) / this.k]; }
@@ -102,10 +102,12 @@ export class PlanView {
     this.x = Math.min(this.cw - m, Math.max(m - w, this.x)); this.y = Math.min(this.ch - m, Math.max(m - h, this.y));
   }
   zoomAt(sx, sy, by) {
+    this.whole = false;
     const min = Math.min(this.cw / this.W, this.ch / this.H) * .7, k = Math.min(8, Math.max(min, this.k * by)), f = k / this.k;
     this.x = sx - (sx - this.x) * f; this.y = sy - (sy - this.y) * f; this.k = k; this.hold(); this.paint(); this.sharpen();
   }
   show(x, y, pad = 70) { // slide the plan so a point is comfortably visible
+    this.whole = false;
     const [sx, sy] = this.toScreen(x, y), px = Math.min(pad, this.cw / 3), py = Math.min(pad, this.ch / 3);
     this.x += Math.min(0, this.cw - px - sx) + Math.max(0, px - sx); this.y += Math.min(0, this.ch - py - sy) + Math.max(0, py - sy); this.paint(); this.sharpen();
   }
@@ -130,7 +132,7 @@ export class PlanView {
     if (!this.start.far && Math.hypot(sx - this.start.sx, sy - this.start.sy) < (e.pointerType === 'mouse' ? 4 : 9)) return;
     if (!this.start.far) { this.start.far = true; if (this.held) this.held.begin?.(); }
     if (this.held) { this.held.move(...this.toSheet(sx + this.off[0], sy + this.off[1]), sx, sy); this.lens = this.held.lens ? this.held.lens() : null; this.cv.parentElement.classList.toggle('holding', !!this.lens); }
-    else { this.x += sx - was[0]; this.y += sy - was[1]; this.hold(); this.sharpen(); }
+    else { this.whole = false; this.x += sx - was[0]; this.y += sy - was[1]; this.hold(); this.sharpen(); }
     this.paint();
   }
   up(e, cancelled) {

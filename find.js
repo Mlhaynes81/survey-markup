@@ -32,14 +32,14 @@ const HINTS = {
 };
 const names = kind => LAYERS.flatMap(l => l.types.filter(t => t.kind === kind && l.id + '.' + t.id !== 'structure.column').map(t => `  ${l.id}.${t.id}: ${t.name}${HINTS[l.id + '.' + t.id] ? ` (${HINTS[l.id + '.' + t.id]})` : ''}`)).join('\n');
 
-export const firstPrompt = views => `You are helping a fire sprinkler designer survey what is overhead in a building. You are looking at one phone photo, taken at any angle.
+export const firstPrompt = (views, said = '') => `You are helping a fire sprinkler designer survey what is overhead in a building. You are looking at one phone photo, taken at any angle.
 
 You get ${views.length} pictures of that same photo. Picture 1 is the whole photo.${views.length > 1 ? ` Pictures 2 to ${views.length} are closer views of parts of it, left to right and then down, overlapping a little.` : ''}
 Picture sizes in pixels, width x height: ${views.map((v, i) => `${i + 1}: ${v.tw} x ${v.th}`).join(', ')}.
 
 Every position you give is [x, y] in pixels in the picture you name, counted from that picture's top left corner. Use the picture where the thing is clearest and largest. Put the point on the exact middle of the thing. Accurate positions matter more than long lists.
 
-The building can be anything from a warehouse to a home. Look over the whole ceiling and the tops of the walls before you answer.
+${said ? `The person who took the photos says: ${said}\nUse that to understand what you see, but only list things you can see in this photo.\n\n` : ''}The building can be anything from a warehouse to a home. Look over the whole ceiling and the tops of the walls before you answer.
 
 Reply with only one JSON object with these keys, in this order:
 "scene": one or two plain sentences: what this photo shows, everything you can see on or near the ceiling, and anything that makes it hard to read (dark, blurry, sideways, blank)
@@ -94,10 +94,10 @@ export function tidyAnswer(a, views) {
   };
 }
 
-export async function firstLook(ai, blob, turn90, signal) {
+export async function firstLook(ai, blob, turn90, signal, said) {
   const pic = await upright(blob, turn90), views = layout(pic.width, pic.height, ai.most), images = [];
   for (const v of views) { const c = document.createElement('canvas'); c.width = v.tw; c.height = v.th; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(pic, v.x, v.y, v.w, v.h, 0, 0, v.tw, v.th); images.push(await toBlob(c)); }
-  pic.close?.(); return tidyAnswer(await ai.ask(firstPrompt(views), images, signal), views);
+  pic.close?.(); return tidyAnswer(await ai.ask(firstPrompt(views, said), images, signal), views);
 }
 
 // ---------- second look: is it really that, and exactly where? ----------

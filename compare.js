@@ -6,7 +6,7 @@ import { keysOf, shotOf, aimed, faced, setOf } from './camera.js';
 import { roomOf, heightAt, showFeet } from './suggest.js';
 import { upright, nameFor } from './find.js';
 
-const PINK = '#ff3d97', letter = i => (i > 25 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + i % 26);
+const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, PINK = '#ff3d97', letter = i => (i > 25 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + i % 26);
 const nice = what => { const [l, t] = what.split('.'); return layerOf(l)?.types.find(x => x.id === t)?.name || what; };
 export const readKeys = s => keysOf(s).filter(k => s.found?.[k]);
 export const signature = job => job.spots.filter(s => readKeys(s).length).map(s => s.id + ':' + readKeys(s).map(k => k + s.found[k].items.filter(i => !i.late).length).join(',')).join(';');
@@ -35,8 +35,8 @@ async function drawSheet(list, per, get) {
 }
 
 // ---------- the question ----------
-export const crossPrompt = ({ job, spots, photos, sheets }) => {
-  const ft = job.scale, X = Math.min(...spots.map(s => roomOf(job, s)?.x0 ?? s.x)), Y = Math.min(...spots.map(s => roomOf(job, s)?.y0 ?? s.y)), i = job.info || {}, known = [i.type && `sprinklers are ${i.type}`, i.finish && `${i.finish} finish`, i.branch && `branch lines are ${i.branch}`, i.main && `mains are ${i.main}`].filter(Boolean).join(', ');
+export const crossPrompt = ({ job, spots, photos, sheets, said = '' }) => {
+  const ft = job.scale, X = Math.min(...spots.map(s => roomOf(job, s)?.x0 ?? s.x)), Y = Math.min(...spots.map(s => roomOf(job, s)?.y0 ?? s.y));
   const angle = p => { const q = shotOf(p.s, p.k), first = photos.find(o => o.s === p.s && setOf(o.s, o.k) === setOf(p.s, p.k)); return !aimed(q) ? 'the phone gave no angles' : `the phone measured: camera ${Math.abs(Math.round(q.tilt))}° ${q.tilt < 0 ? 'below' : 'above'} level${first === p || Math.abs(q.turn - shotOf(first.s, first.k).turn) < 1 ? '' : `, turned ${Math.round(((q.turn - shotOf(first.s, first.k).turn) % 360 + 360) % 360)}° clockwise from photo ${first.name}`}`; };
   return `You are compiling one ceiling layout for a fire sprinkler designer. One person stood at ${spots.length === 1 ? 'one position' : spots.length + ' positions'} in a building and took photos in different directions. Compare all the photos with each other and with where they were taken.
 
@@ -45,7 +45,7 @@ ${sheets.length > 1 ? `Pictures 2 to ${sheets.length + 1} hold` : 'Picture 2 hol
 
 Positions, in feet from the ${spots.some(s => roomOf(job, s)) ? 'left wall and the top wall of the outline' : 'left and top of the map area'}:
 ${spots.map(s => `${s.n}: ${((s.x - X) / ft).toFixed(1)} right, ${((s.y - Y) / ft).toFixed(1)} down. Ceiling or deck ${showFeet(heightAt(job, s))} above the floor.`).join('\n')}
-${known ? `The person says: ${known}.\n` : ''}
+${said ? `The person says: ${said}\n` : ''}
 Photos and rings:
 ${photos.map(p => `${p.name}: ${angle(p)}.${p.s.found[p.k].items.map((it, n) => it.late ? '' : ` ${p.name}-${n + 1} ${nice(it.what)}.`).join('')}`).join('\n')}
 
@@ -80,15 +80,15 @@ export function tidyCross(a, photos, sheets) {
 // Lists that share a ring are about the same thing
 export function chain(groups) { const out = []; for (const g of groups) { const hit = out.filter(o => o.some(k => g.includes(k))), all = [...new Set([...g, ...hit.flat()])]; for (const h of hit) out.splice(out.indexOf(h), 1); out.push(all); } return out; }
 
-export async function compare(ai, job, get, say, signal) {
+export async function compare(ai, job, get, say, signal, said) {
   const spots = job.spots.filter(s => readKeys(s).length), result = { of: signature(job), summary: '', photos: {}, same: [], apart: [], wrong: {} }; for (const s of spots) for (const k of readKeys(s)) s.found[k].items = s.found[k].items.filter(i => !i.late);
   // As many spots at once as fit. When a job has more, each batch repeats the last spot of the one before, which ties them together.
   const room = Math.max(1, ai.most - 1) * 4, batches = []; let now = [], count = 0; for (const s of spots) { const n = readKeys(s).length; if (now.length && count + n > room) { batches.push(now); const last = now.at(-1); now = readKeys(last).length + n <= room ? [last] : []; count = now.length ? readKeys(last).length : 0; } now.push(s); count += n; } batches.push(now);
   for (const [b, list] of batches.entries()) {
-    say(`Comparing the photos from ${list.length > 1 ? 'all the spots' : `spot ${list[0].n}`}${batches.length > 1 ? `, part ${b + 1} of ${batches.length}` : ''}. This takes a minute or two.`);
+    say(`${many(list.length, 'spot')} side by side${batches.length > 1 ? `, part ${b + 1} of ${batches.length}` : ''}`);
     const photos = list.flatMap(s => readKeys(s).map(k => ({ s, k, name: s.n + letter(keysOf(s).indexOf(k)) }))).slice(0, room), slots = Math.max(1, ai.most - 1), per = photos.length <= slots ? 1 : photos.length <= slots * 2 ? 2 : 4, sheets = [];
     for (let i = 0; i < photos.length; i += per) { sheets.push(await drawSheet(photos.slice(i, i + per), per, get)); if (signal.aborted) throw { code: 'cancelled' }; }
-    const images = [await jpeg(drawMap(job, list))]; for (const s of sheets) images.push(await jpeg(s.c)); const t = tidyCross(await ai.ask(crossPrompt({ job, spots: list, photos, sheets }), images, signal), photos, sheets);
+    const images = [await jpeg(drawMap(job, list))]; for (const s of sheets) images.push(await jpeg(s.c)); const t = tidyCross(await ai.ask(crossPrompt({ job, spots: list, photos, sheets, said }), images, signal), photos, sheets);
     Object.assign(result.photos, t.photos); result.same.push(...t.same); result.apart.push(...t.apart); Object.assign(result.wrong, t.wrong); result.summary += (result.summary ? ' ' : '') + t.summary; for (const m of t.missed) m.p.s.found[m.p.k].items.push(m.item);
   }
   result.same = chain(result.same); return result;

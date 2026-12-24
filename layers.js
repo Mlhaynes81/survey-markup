@@ -111,7 +111,8 @@ const SHAPES = {
   'mech.fan':     () => [{ c: [0, 0, 1], f: 'white' }, { p: [-.7, -.7, .7, .7], w: 2 }, { p: [.7, -.7, -.7, .7], w: 2 }, { c: [0, 0, .24], f: 'solid' }],
   'other.item':   () => [{ p: [0, -1, 1, 0, 0, 1, -1, 0], z: 1, f: 'white' }, { c: [0, 0, .24], f: 'solid' }],
 };
-export const shapeOf = m => SHAPES[m.layer + '.' + m.type](m);
+// A question mark beside a symbol: Claude was not sure of it, and no person has checked it
+export const shapeOf = m => [...SHAPES[m.layer + '.' + m.type](m), ...(m.doubt && !m.checked ? [{ t: '?', at: [1.55, -.75], s: 1.5 }] : [])];
 
 export function shapeBox(prims) { // [left, top, right, bottom] in unit coordinates
   const b = [9, 9, -9, -9], grow = (x, y, r = 0) => { b[0] = Math.min(b[0], x - r); b[1] = Math.min(b[1], y - r); b[2] = Math.max(b[2], x + r); b[3] = Math.max(b[3], y + r); };
@@ -163,7 +164,7 @@ export const labelSize = unit => 8 * unit;
 
 // Short text printed beside a mark on the plan
 export function labelOf(m) {
-  const out = [], a = [m.name, m.size].filter(Boolean).join(' ');
+  const out = [], a = [m.doubt && !m.checked && typeOf(m).kind !== 'symbol' && '?', m.name, m.size].filter(Boolean).join(' ');
   if (a) out.push(a);
   if (m.oc) out.push(m.oc + ' OC');
   if (m.bottom) out.push('BOT ' + m.bottom);

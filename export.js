@@ -72,7 +72,7 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
 
   const order = { area: 0, line: 1, symbol: 2 };
   for (const m of [...marks].sort((a, b) => order[typeOf(a).kind] - order[typeOf(b).kind])) {
-    const L = layerOf(m.layer), t = typeOf(m), C = rgbOf(L.color), col = C.map(num).join(' '), words = [...detailsOf(m), t.kind === 'symbol' ? '' : m.inferred ? 'Assumed' : 'Seen', m.auto?.length && 'From the job details: ' + m.auto.map(k => ({ size: 'size', head: 'sprinkler type' })[k] || k).join(' and '), m.note, m.from && `Found in photos and confirmed by hand. ${m.from.where}. ${m.from.moved ? 'Moved by hand' : `Within about ${m.from.give} ft`}`].filter(Boolean).join('. '), w = (t.w || 1.6) * unit, dash = m.inferred ? [8 * unit, 5 * unit].map(v => +num(v)) : null;
+    const L = layerOf(m.layer), t = typeOf(m), C = rgbOf(L.color), col = C.map(num).join(' '), words = [...detailsOf(m), t.kind === 'symbol' ? '' : m.inferred ? 'Not sure' : 'Seen', m.auto?.length && 'From the job details: ' + m.auto.map(k => ({ size: 'size', head: 'sprinkler type' })[k] || k).join(' and '), m.note, m.from && `Found by Claude in photos. ${m.from.where}. ${m.from.moved ? 'Moved by hand' : `Within about ${m.from.give} ft`}. ${m.checked ? 'Checked by a person' : m.doubt ? 'Not sure: ' + m.doubt.replace(/\.$/, '') : 'Not checked by a person yet'}`].filter(Boolean).join('. '), w = (t.w || 1.6) * unit, dash = m.inferred ? [8 * unit, 5 * unit].map(v => +num(v)) : null;
     const info = { subject: t.name, text: words, C, ...(t.kind !== 'symbol' && { BS: { W: +num(w), S: dash ? 'D' : 'S', ...(dash && { D: dash }) } }) }, d = dash ? `[${dash.join(' ')}] 0 d ` : '';
     if (t.kind === 'symbol') { const h = symbolHalf(unit), s = shapeOf(m), b = shapeBox(s); upright(L, 'Stamp', ...m.pts[0], [(b[0] - .15) * h, (-b[3] - .15) * h, (b[2] + .15) * h, (-b[1] + .15) * h], shapeOps(s, h, L.color, bold), { ...info, Name: 'SM' + t.id }); }
     else {
@@ -101,7 +101,7 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
   function legendPages() {
     const ink = rgb(.08, .1, .11), soft = rgb(.36, .4, .43); let p, y; const fresh = first => { p = doc.addPage([792, 612]); y = 566; p.drawText(first ? 'Survey legend' : 'Survey legend, continued', { x: 40, y, size: 20, font: bold, color: ink }); y -= 18; if (first) { p.drawText(plain.clean(`${job.name}. Exported ${new Date().toLocaleDateString(undefined, { dateStyle: 'long' })}.`).slice(0, 130), { x: 40, y, size: 10, font: plain, color: soft }); y -= 14; } y -= 8; };
     const room = h => { if (y - h < 40) fresh(false); }; fresh(true);
-    const typed = [job.ceil && `Ceiling or deck height: ${showFeet(job.ceil)}`, ...Object.keys(INFO).map(k => job.info?.[k] && `${INFO[k][0]}: ${job.info[k]}`)].filter(Boolean);
+    const high = job.spots.filter(s => s.ceil), typed = [job.ceil && `Ceiling or deck height: ${showFeet(job.ceil)}${high.length ? ` (${high.map(s => `spot ${s.n}: ${showFeet(s.ceil)}`).join(', ')})` : ''}`, ...Object.keys(INFO).map(k => job.info?.[k] && `${INFO[k][0]}: ${job.info[k]}`), job.notes && `Notes: ${job.notes.replace(/[.\s]+$/, '')}`].filter(Boolean);
     const wrapText = (s, size, width) => { const out = []; let line = ''; for (const w of plain.clean(s).split(' ')) { const t = line ? line + ' ' + w : w; if (plain.widthOfTextAtSize(t, size) > width && line) { out.push(line); line = w; } else line = t; } return [...out, line]; };
     const stamp = (ops, x, yy) => { const L = window.PDFLib, key = p.node.newXObject('S', ctx.register(ctx.flateStream(ops, { Type: 'XObject', Subtype: 'Form', BBox: [-40, -40, 40, 40], Resources: { ...fonts, ExtGState: { G0: { CA: .45, ca: .45 }, G1: { ca: .14 } } } }))); p.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(1, 0, 0, 1, x, yy), L.drawObject(key), L.popGraphicsState()); };
     if (typed.length) { p.drawText('Job details, typed in by hand', { x: 40, y: y - 8, size: 11, font: bold, color: ink }); y -= 22; for (const s of wrapText(typed.join('.  ') + '.', 9.5, 712)) { room(13); p.drawText(s, { x: 40, y, size: 9.5, font: plain, color: soft }); y -= 12; } y -= 8; }
@@ -113,14 +113,14 @@ export async function buildPdf(job, { get, say, unit, legend, photos, picture })
       for (const t of l.types) {
         const mine = marks.filter(m => m.layer === l.id && m.type === t.id); if (!mine.length) continue;
         const sets = new Map(); for (const m of mine) { const k = [...detailsOf(m), m.note && 'Note: ' + m.note].filter(Boolean).join(', '); if (k) sets.set(k, (sets.get(k) || 0) + 1); }
-        const rows = [...sets].flatMap(([k, n]) => wrapText(n > 1 ? `${k} (${n} marks)` : k, 9.5, 640)), guess = mine.filter(m => m.inferred).length; room(26 + Math.min(rows.length, 3) * 12);
+        const rows = [...sets].flatMap(([k, n]) => wrapText(n > 1 ? `${k} (${n} marks)` : k, 9.5, 640)), guess = mine.filter(m => m.inferred || m.doubt && !m.checked).length; room(26 + Math.min(rows.length, 3) * 12);
         const c = `${num(r)} ${num(g)} ${num(b)}`;
         stamp(t.kind === 'symbol' ? shapeOps(shapeOf({ layer: l.id, type: t.id, ...t.start }), 7.2, l.color, bold) : t.kind === 'line' ? `q ${t.band ? '/G0 gs ' : ''}${c} RG ${num(Math.min(t.w, 8))} w -15 0 m 15 0 l S Q` : `q /G1 gs ${c} rg -13 -7 26 14 re f Q q ${c} RG 1.600 w -13 -7 26 14 re S Q`, 58, y - 6);
-        p.drawText(`${t.name} (${mine.length})`, { x: 86, y: y - 9, size: 11, font: bold, color: ink }); if (guess) p.drawText(`${guess} assumed`, { x: 92 + bold.widthOfTextAtSize(`${t.name} (${mine.length})`, 11), y: y - 9, size: 9.5, font: plain, color: soft }); y -= 23;
+        p.drawText(`${t.name} (${mine.length})`, { x: 86, y: y - 9, size: 11, font: bold, color: ink }); if (guess) p.drawText(`${guess} not sure`, { x: 92 + bold.widthOfTextAtSize(`${t.name} (${mine.length})`, 11), y: y - 9, size: 9.5, font: plain, color: soft }); y -= 23;
         for (const s of rows) { room(13); p.drawText(s, { x: 86, y: y, size: 9.5, font: plain, color: soft }); y -= 12; } y -= 6;
       }
     }
-    room(24); p.drawText('Solid lines were seen on site. Dashed lines are assumed. Positions were placed by hand, or found in photos and confirmed by hand.', { x: 40, y: y - 8, size: 9.5, font: plain, color: soft });
+    const made = marks.filter(m => m.from), ok = made.filter(m => m.checked).length; for (const s of wrapText(`Claude found ${many(made.length, 'item')} in the photos and the app placed them on the plan. ${ok === made.length && ok ? 'All of them were' : ok ? `${ok} of them ${ok === 1 ? 'was' : 'were'}` : 'None of them were'} checked by a person. A question mark or a dashed line means Claude was not sure. Anything not in the photos is not shown.`, 9.5, 712)) { room(13); p.drawText(s, { x: 40, y: y - 8, size: 9.5, font: plain, color: soft }); y -= 12; }
   }
   async function photoPage(s) {
     const p = doc.addPage([1224, 792]), ink = rgb(.08, .1, .11), soft = rgb(.36, .4, .43); p.drawText(`Spot ${s.n}`, { x: 36, y: 742, size: 26, font: bold, color: ink }); p.drawText(plain.clean(job.name).slice(0, 110), { x: 36, y: 722, size: 12, font: plain, color: soft });
@@ -168,6 +168,16 @@ export async function zip(files) { // [{name, blob, at}] stored as they are: pho
   return new Blob([...parts, ...index, end.buffer], { type: 'application/zip' });
 }
 
+const READ_ME = `A building survey from the Survey Markup phone app. It is made to be opened on the Survey Markup page in Claude, but any Claude can use it.
+
+The PDF is the plan. "Photos" holds the photos, named by spot. "Survey data.json" holds everything else:
+- spots: where the person stood. x and y are points (72 per inch) from the top left of the sheet as viewed.
+- spots[].extra: the photos taken there. tilt is degrees the camera pointed above level. turn is degrees clockwise from the first photo of the same set. Both were noted by the phone and can be missing.
+- scale: points on the sheet per foot in the building. ceil: ceiling or deck height in feet, for one spot or for the whole job.
+- info and notes: what the person typed about the sprinklers, the pipe, and anything the photos do not show.
+
+The task: find what is overhead in each photo (sprinklers and pipe, fire alarm devices, structure, ducts and equipment, refrigeration, conduit, anything else in the way), match the same things between spots, work out where each one is, and mark up the plan with a legend. Show what was seen as solid and what is not certain as dashed or with a question mark, and say which photo each item came from.
+`;
 export async function buildZip(job, { get, say }) {
   const files = [{ name: safeName(job.file.replace(/\.pdf$/i, '')) + '.pdf', blob: await get('plan') }], rows = [['File', 'Spot', 'Photo', 'Inches from left', 'Inches from top', 'Facing (degrees clockwise from top of sheet)', 'Turned from the first photo (degrees, right is positive)', 'Tilted up (degrees)', 'Taken']];
   let lost = 0; const data = structuredClone(job); delete data.hidden; delete data.last; for (const s of data.spots) delete s.ways;
@@ -178,8 +188,8 @@ export async function buildZip(job, { get, say }) {
   }
   data.about = 'Positions are in points (72 per inch) from the top left of the sheet as viewed. dir is degrees clockwise from the top of the sheet.';
   const cell = v => { v = String(v); return /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; };
-  files.push({ name: 'Photo list.csv', blob: new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')]) }, { name: 'Survey data.json', blob: new Blob([JSON.stringify(data, null, 1)]) });
-  say('Packing…'); return { name: `${safeName(job.name)} Survey Photos.zip`, blob: await zip(files), warn: lost ? `${many(lost, 'photo')} could not be read from this device` : '' };
+  files.push({ name: 'Read me.txt', blob: new Blob([READ_ME]) }, { name: 'Photo list.csv', blob: new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')]) }, { name: 'Survey data.json', blob: new Blob([JSON.stringify(data, null, 1)]) });
+  say('Packing…'); return { name: `${safeName(job.name)} for Claude.zip`, blob: await zip(files), warn: lost ? `${many(lost, 'photo')} could not be read from this device` : '' };
 }
 
 // Opens a ZIP made by buildZip, also after a computer has unpacked and repacked it

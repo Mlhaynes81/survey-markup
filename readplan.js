@@ -106,3 +106,21 @@ export function columnsAt({ segs, texts }, per) {
   const out = []; for (const v of lines[0]) for (const h of lines[1]) if (h.v > v.a - per && h.v < v.b + per && v.v > h.a - per && v.v < h.b + per) out.push({ at: [v.v, h.v], name: h.name + v.name });
   return { columns: out, across: lines[0].map(l => l.name), down: lines[1].map(l => l.name) };
 }
+
+// ---------- what a survey learns from its plan ----------
+// Fills in job.scale and job.cols where the plan shows them. lines: a function that gives linesOf for this plan.
+export async function learn(job, lines) {
+  if (job.read && (job.read.cols != null || !job.scale)) return; let L; try { L = await lines(); } catch (e) { console.warn('The plan could not be read', e); job.read ??= { dims: 0 }; return; }
+  if (!job.read) { const s = scaleOf(L); job.read = { dims: s.dims, votes: s.votes || 0, from: s.from || [], title: s.title, titleWords: s.titleWords }; if (!job.scale && s.sure) { job.scale = s.per; job.read.scale = true; } }
+  if (job.scale && job.read.cols == null) { const c = job.cols?.length ? [] : columnsAt(L, job.scale).columns; job.read.cols = c.length > 3 ? c.length : 0; if (job.read.cols) job.cols = c.map(o => o.at.map(v => Math.round(v * 10) / 10)); }
+}
+const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+export function learned(job) { // the same, in words
+  const r = job.read; if (!r) return ''; const got = [r.scale && many(r.votes, 'printed dimension'), r.cols && many(r.cols, 'column')].filter(Boolean);
+  return (got.length ? `Read from the plan: ${got.join(' and ')}.` : job.scale ? '' : 'No dimensions could be read from this plan. It may be a scan.') + (r.scale && r.title && Math.abs(job.scale / r.title - 1) > .015 ? ` The title block says ${r.titleWords}, but the printed dimensions don't match it, so the dimensions were used.` : '');
+}
+// Finds the room around each spot. One that matches the printed dimensions is certain. Any other is a guess, which the photos then have to bear out (see settle in suggest.js).
+export async function roomsFor(job, spots, lines) {
+  if (!job.scale) return; let L; try { L = await lines(); } catch { return; } job.rooms ??= [];
+  for (const s of spots) { if (job.rooms.some(r => s.x > r.x0 && s.x < r.x1 && s.y > r.y0 && s.y < r.y1)) continue; const r = roomAt(L, job.scale, s.x, s.y); if (r) job.rooms.push({ id: 'r' + s.id, x0: r.x0, x1: r.x1, y0: r.y0, y1: r.y1, auto: true, ...(!r.sure && { guess: true }) }); }
+}
