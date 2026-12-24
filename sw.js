@@ -1,6 +1,6 @@
 // Keeps the whole app on the phone so it opens on a job site with no signal.
 // Change VERSION whenever any app file changes, or phones keep using the old copy.
-const VERSION = 'survey-markup 2026-12-23.11';
+const VERSION = 'survey-markup 2026-12-23.11.1';
 const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/';
 const FILES = ['./', 'app.css', 'app.js', 'store.js', 'plan.js', 'layers.js', 'camera.js', 'export.js', 'finder.js', 'find.js', 'suggest.js', 'compare.js', 'locate.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   CDN + 'pdf.js/3.11.174/pdf.min.js', CDN + 'pdf.js/3.11.174/pdf.worker.min.js', CDN + 'pdf-lib/1.17.1/pdf-lib.min.js'];
