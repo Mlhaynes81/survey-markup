@@ -24,7 +24,7 @@ export async function upright(blob, turn90 = 0) { // a drawable picture with up 
 
 // ---------- first look: everything in one photo ----------
 const HINTS = {
-  'sprinkler.main': 'larger sprinkler pipe that smaller sprinkler pipes connect to', 'sprinkler.branch': 'smaller sprinkler pipe that sprinklers screw into', 'sprinkler.head': 'one sprinkler: pendent, upright, sidewall, or a flat cover plate',
+  'sprinkler.main': 'larger sprinkler pipe that smaller sprinkler pipes connect to', 'sprinkler.branch': 'smaller sprinkler pipe that sprinklers screw into', 'sprinkler.head': 'one sprinkler: pendent, upright, sidewall, or a flat cover plate', 'sprinkler.drop': 'pipe that goes straight down, from a branch line through the ceiling to a sprinkler, or from a larger main to a smaller one. Point to where it leaves the pipe above',
   'alarm.horn': 'fire alarm horn, strobe or speaker/strobe: has a clear flash lens or says FIRE', 'alarm.pull': 'manual pull station on a wall', 'alarm.smoke': 'smoke detector or smoke alarm, round or square, vented, often with a small light, in a home, office or store', 'alarm.heat': 'heat detector', 'alarm.duct': 'smoke detector box on a duct', 'alarm.panel': 'fire alarm panel', 'alarm.module': 'small fire alarm module box',
   'structure.girder': 'deep steel beam or girder', 'structure.joist': 'open web bar joist. Give at most 4', 'structure.column': 'leave this out here, use columns below', 'mech.duct': 'round or square air duct', 'mech.unit': 'hanging heating or cooling unit or heater', 'mech.diffuser': 'supply or return air diffuser, grille, register or vent, in a ceiling or high on a wall', 'mech.fan': 'ceiling fan with blades. Point to its middle',
   'refrig.line': 'insulated or copper refrigeration piping', 'refrig.unit': 'refrigeration equipment', 'elec.conduit': 'electrical conduit. Give the main runs, at most 6', 'elec.tray': 'cable tray or a bundle of cables on hooks', 'elec.light': 'light fixture or row of lights: give both ends', 'elec.unit': 'transformer or electrical box larger than about 2 ft',
@@ -44,9 +44,12 @@ Every position you give is [x, y] in pixels in the picture you name, counted fro
 
 ${said ? `The person who took the photos says: ${said}\nUse that to understand what you see, but only list things you can see in this photo.\n\n` : ''}The building can be anything from a warehouse to a home. Look over the whole ceiling and the tops of the walls before you answer.
 
+Some photos are taken above a ceiling, from a ladder or a lift: you see the top of the ceiling, framing, ducts and pipe. In those, follow the sprinkler pipe. Trace the main, every branch line and every drop, also where only a short piece shows, and read any size cast on a fitting or coupling or printed on the pipe. Black, grey or painted steel with threaded or grooved fittings is usually sprinkler pipe. White plastic, insulated pipe, thin tubes, wires and hangers are not.
+
 Reply with only one JSON object with these keys, in this order:
+"from": "above" if the camera was above a ceiling, looking at the space between the ceiling and the roof, else "below"
 "scene": one or two plain sentences: what this photo shows, everything you can see on or near the ceiling, and anything that makes it hard to read (dark, blurry, sideways, blank)
-${plan ? '"faces": which way the middle of the photo points, in degrees on the plan. Work it out from doors, windows, corners and the shape of the room. null if you cannot tell\n"faces_sure": 0 to 100\n' : ''}"items": single things. Each {"what", "picture", "at": [x, y], "wide": about how many pixels wide it is in that picture, "on": "ceiling" | "wall" | "hanging", "sure": 0 to 100, "why": a few words on what you can actually see}
+${plan ? '"faces": which way the middle of the photo points, in degrees on the plan. Work it out from doors, windows, corners and the shape of the room. null if you cannot tell\n"faces_sure": 0 to 100\n' : ''}"items": single things. Each {"what", "picture", "at": [x, y], "wide": about how many pixels wide it is in that picture, "on": "ceiling" | "wall" | "hanging", "sure": 0 to 100, "why": a few words on what you can actually see, and its condition when that matters: rusty, painted, damaged, missing its trim ring}
 "runs": long things. Each {"what", "picture", "points": [[x, y], ...] along its middle, from one visible end to the other with a point at each bend, "sure", "why", "reads": any size or text you can read on it, else ""}
 "areas": big things with a shape. Each {"what", "picture", "corners": four [x, y] around its underside, "sure", "why"}
 "room_corners": each place where two walls meet the ceiling. Each {"picture", "at": [x, y]}
@@ -87,7 +90,7 @@ export function tidyAnswer(a, views, planAt = 0) {
   const many = (o, key) => (Array.isArray(o[key]) ? o[key] : []).slice(0, 12).map(p => at(o, p)).filter(Boolean);
   const across = o => { const v = views[(num(o.picture) ? Math.round(o.picture) : 1) - 1] || views[0]; return num(o.wide) && o.wide > 0 ? Math.min(1, o.wide / v.tw * v.w / W) : 0; }, bad = 'Claude did not say where in the photo it is';
   return {
-    scene: text(a?.scene, 400), skipped, ...(planAt && num(a?.faces) && { faces: ((a.faces % 360) + 360) % 360, facesSure: num(a.faces_sure) ? Math.min(100, Math.max(0, a.faces_sure)) : 40 }),
+    scene: text(a?.scene, 400), ...(a?.from === 'above' && { above: true }), skipped, ...(planAt && num(a?.faces) && { faces: ((a.faces % 360) + 360) % 360, facesSure: num(a.faces_sure) ? Math.min(100, Math.max(0, a.faces_sure)) : 40 }),
     items: [...list('items'), ...strays].flatMap(o => { const b = base(o, 'symbol'), uv = b && at(o, o.at); if (b && !uv) return skip(o, bad); return uv ? [{ ...b, uv, wide: across(o), on: ['wall', 'hanging'].includes(o.on) ? o.on : 'ceiling' }] : []; }),
     runs: own('runs').flatMap(o => { const b = base(o, 'line'), pts = b ? many(o, 'points') : []; if (b && pts.length < 2) return skip(o, bad); return pts.length > 1 ? [{ ...b, pts, reads: text(o.reads, 60) }] : []; }),
     areas: own('areas').flatMap(o => { const b = base(o, 'area'), pts = b ? many(o, 'corners') : []; if (b && pts.length < 3) return skip(o, bad); return pts.length > 2 ? [{ ...b, pts }] : []; }),

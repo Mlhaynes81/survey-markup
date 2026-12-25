@@ -32,7 +32,7 @@ async function showHome() {
   await saveNow(); Object.assign(S, { job: null, page: null, spot: null, mark: null, measure: null, past: [] }); M.reset(); forget(); recall.set('open', null);
   show('home');
   const jobs = await store.listJobs(); $('listTitle').hidden = !jobs.length;
-  $('jobList').innerHTML = jobs.map(j => `<li><button data-open="${esc(j.id)}"><b>${esc(j.name)}</b><span>${inClaude() && j.marks.length ? many(j.marks.length, 'item') + ' marked' : `${many(j.spots.filter(photosAt).length, 'spot')}, ${many(photosIn(j), 'photo')}${j.exported ? ', exported' : ''}`} · ${new Date(j.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span></button><button data-menu="${esc(j.id)}" class="plain" aria-label="Rename or delete ${esc(j.name)}">Edit</button></li>`).join('');
+  $('jobList').innerHTML = jobs.map(j => `<li><button data-open="${esc(j.id)}"><b>${esc(j.name)}</b><span>${inClaude() && j.marks.length ? many(j.marks.filter(m => !m.of).length, 'item') + ' marked' : `${many(j.spots.filter(photosAt).length, 'spot')}, ${many(photosIn(j), 'photo')}${j.exported ? ', exported' : ''}`} · ${new Date(j.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span></button><button data-menu="${esc(j.id)}" class="plain" aria-label="Rename or delete ${esc(j.name)}">Edit</button></li>`).join('');
   if (!await store.canSave()) notice(inClaude() ? 'This browser is not letting the page save. Download the PDF before you close it.' : 'This browser is not letting the app save. Export your survey before you close this page.');
 }
 function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; }
@@ -150,7 +150,7 @@ $('steps').onclick = e => { const s = e.target.closest('button')?.dataset.step; 
 // ---------- step 1: photos ----------
 function photoPanel() {
   const s = S.spot, j = S.job, spots = j.spots.filter(photosAt).length;
-  if (!s) return `<div><p class="lead">${spots ? 'Tap where you\'re standing next' : 'Tap the plan where you\'re standing'}</p><p class="fine">${spots ? `${many(spots, 'spot')}, ${many(photosIn(j), 'photo')} so far. Go all around the building.` : 'Then take photos of everything overhead.'}</p></div>${spots ? '<button class="big wideBtn" data-do="next">Next</button>' : ''}`;
+  if (!s) return `<div><p class="lead">${spots ? 'Tap where you\'re standing next' : 'Tap the plan where you\'re standing'}</p><p class="fine">${spots ? `${many(spots, 'spot')}, ${many(photosIn(j), 'photo')} so far. Go all around the building, and get coolers, freezers and above the ceiling where you can.` : 'Then take photos of everything overhead.'}</p></div>${spots ? '<button class="big wideBtn" data-do="next">Next</button>' : ''}`;
   const keys = keysOf(s);
   return `<div class="row"><div class="grow"><p class="lead">Spot ${s.n}</p><p class="fine">${keys.length ? many(keys.length, 'photo') : 'Drag the number if it isn\'t quite where you are.'}</p></div><button class="plain danger" data-do="drop">Remove</button></div>
     ${keys.length ? `<div class="strip" role="group" aria-label="Photos">${keys.map(k => `<button data-do="look" data-arg="${k}"><img data-thumb="${esc(shotOf(s, k).id)}" alt="${nameOf(s, k)}"></button>`).join('')}</div>` : ''}

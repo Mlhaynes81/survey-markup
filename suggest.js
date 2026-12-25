@@ -2,6 +2,7 @@
 // Nothing here reaches the export: a suggestion becomes a mark only when the person adds it.
 import { LAYERS, typeOf } from './layers.js';
 import { SHOTS, keysOf, shotOf, aimed, faced, setOf } from './camera.js';
+import { runOf, meetUp, piecesOf } from './pipe.js';
 import { lock, settleAll, place, rayOf, focalOf, wrap } from './locate.js';
 
 export const EYE = 5;           // a phone is held about 5 ft above the floor; room corners in the photos correct this
@@ -25,24 +26,27 @@ const columnsNear = (job, s) => columnsOf(job).map(c => [Math.hypot(c[0] - s.x, 
 export const anchored = (job, s) => !!roomOf(job, s) || columnsNear(job, s).length > 1;
 
 /* Photos taken in one go share one unknown: which way the person faced. Each such set is a station.
-   The phone notes its own angles while the person just takes photos. A photo without them is a station by itself. */
+   The phone notes its own angles while the person just takes photos. A photo without them is a station by itself.
+   Claude says which photos were taken above a ceiling, looking down at the pipe. Those are stations of their own, and nothing in them is at the ceiling. */
+export const isAbove = (s, k) => !!s.found?.[k]?.above;
 function stationsOf(s) {
-  const sets = new Map(); for (const k of keysOf(s)) { const id = setOf(s, k); if (!sets.has(id)) sets.set(id, []); sets.get(id).push(k); }
-  return [...sets.values()].map((keys, n) => ({ s, keys, first: n === 0 }));
+  const sets = new Map(), one = keysOf(s)[0] && setOf(s, keysOf(s)[0]); for (const k of keysOf(s)) { const id = setOf(s, k) + (isAbove(s, k) ? ' above' : ''); if (!sets.has(id)) sets.set(id, []); sets.get(id).push(k); }
+  return [...sets].map(([id, keys]) => ({ s, keys, above: isAbove(s, keys[0]), first: setOf(s, keys[0]) === one }));
 }
+const OVER = 4; // a person looking over a ceiling holds the phone about 4 ft above the pipe
 const turnOf = (s, k) => shotOf(s, k).turn ?? SHOTS[k]?.turn ?? 0;
 
-function lockStation(job, { s, keys, first }, marks = []) {
-  const ft = job.scale, r = roomOf(job, s), H = heightAt(job, s) - EYE, told = k => job.cross?.photos?.[s.id + '.' + k] ?? (s.found?.[k]?.faces != null ? { faces: s.found[k].faces, sure: s.found[k].facesSure } : undefined); // from comparing the photos, or from the one photo and the plan
+function lockStation(job, { s, keys, first, above }, marks = [], rails = []) {
+  const ft = job.scale, r = above ? null : roomOf(job, s), H = above ? -OVER : heightAt(job, s) - EYE, told = k => job.cross?.photos?.[s.id + '.' + k] ?? (s.found?.[k]?.faces != null ? { faces: s.found[k].faces, sure: s.found[k].facesSure } : undefined); // from comparing the photos, or from the one photo and the plan
   // Which way: the person's arrow, or else what Claude read from comparing the photos, or else every direction is tried
   let head = s.dir, sdHead = 12, reach = 32, blind = false;
   if (!(first && faced(s))) { let x = 0, y = 0; for (const k of keys) { const c = told(k); if (c?.faces == null) continue; const a = (c.faces - turnOf(s, k)) * Math.PI / 180, w = Math.max(.1, (c.sure ?? 50) / 100); x += w * Math.sin(a); y += w * Math.cos(a); } if (x || y) { head = Math.atan2(x, y) * 180 / Math.PI; sdHead = 28; reach = 80; } else { sdHead = 90; reach = 180; blind = true; } }
   const photos = keys.map(k => {
     const p = shotOf(s, k), has = aimed(p), side = (p.turn90 || 0) % 180 !== 0, w = side ? p.h : p.w, h = side ? p.w : p.h, f = s.found?.[k] || {}, c = told(k);
     // photos are always shown to Claude upright, so only the leftover roll counts
-    return { w, h, f: focalOf(w, h, p.mm || 25.5), head: head + turnOf(s, k), tilt: has ? p.tilt : c?.tilt ?? (k[0] === 'x' ? 20 : 35), roll: has && p.roll != null ? p.roll - 90 * Math.round(p.roll / 90) : 0, guess: !has, sdTilt: c?.tilt != null ? 10 : 18, sdTurn: k[0] === 'x' ? 2 : 25, corners: f.corners || [], edges: f.edges || [], columns: f.columns || [] };
+    return { w, h, f: focalOf(w, h, p.mm || 25.5), head: head + turnOf(s, k), tilt: has ? p.tilt : c?.tilt ?? (k[0] === 'x' ? 20 : 35), roll: has && p.roll != null ? p.roll - 90 * Math.round(p.roll / 90) : 0, guess: !has, sdTilt: c?.tilt != null ? 10 : 18, sdTurn: k[0] === 'x' ? 2 : 25, ...(above ? { corners: [], edges: [], columns: [] } : { corners: f.corners || [], edges: f.edges || [], columns: f.columns || [] }) };
   });
-  const L = lock({ cam: [s.x / ft, -s.y / ft], H, photos, marks, reach, sdHead, room: r && { x0: r.x0 / ft, x1: r.x1 / ft, y0: -r.y1 / ft, y1: -r.y0 / ft }, columns: columnsNear(job, s).map(c => [c[0] / ft, -c[1] / ft]), sdF: keys.some(k => shotOf(s, k).mm) ? .03 : .08, sdH: .45 });
+  const L = lock({ cam: [s.x / ft, -s.y / ft], H, photos, marks, rails, reach, sdHead, room: r && { x0: r.x0 / ft, x1: r.x1 / ft, y0: -r.y1 / ft, y1: -r.y0 / ft }, columns: above ? [] : columnsNear(job, s).map(c => [c[0] / ft, -c[1] / ft]), sdF: keys.some(k => shotOf(s, k).mm) ? .03 : .08, sdH: above ? 2 : .45, ...(above && { sdCam: 2 }) });
   L.keys = keys; L.tied = L.used.corner + L.used.edge + L.used.column; L.blind = blind && (L.tied + L.used.mark < 3 || L.unsure); return L;
 }
 
@@ -66,14 +70,14 @@ function meeting(vs, what, on) {
 function inverse(A) { const n = A.length, M = A.map((r, i) => [...r, ...r.map((_, j) => +(i === j))]); for (let i = 0; i < n; i++) { let p = i; for (let k = i + 1; k < n; k++) if (Math.abs(M[k][i]) > Math.abs(M[p][i])) p = k; if (Math.abs(M[p][i]) < 1e-12) return null; [M[i], M[p]] = [M[p], M[i]]; const d = M[i][i]; M[i] = M[i].map(v => v / d); for (let k = 0; k < n; k++) if (k !== i) { const f = M[k][i]; M[k] = M[k].map((v, c) => v - f * M[i][c]); } } return M.map(r => r.slice(n)); }
 
 // Works out where every photo was taken from and which way it faces. Slow, so the answer is kept until something it depends on changes.
-let kept = { key: '', stations: [], T: [] };
+let kept = { key: '', stations: [], over: [], T: [] };
 function settle(job) {
-  const key = JSON.stringify([job.scale, job.ceil, job.rooms, columnsOf(job), job.cross, job.spots.map(s => [s.id, s.x, s.y, s.dir, s.faced, s.ceil, s.shots, s.extra, s.found])]); if (kept.key === key) { for (const st of kept.stations) st.s = job.spots.find(s => s.id === st.s.id); return kept; }
-  const cross = job.cross || {}, stations = []; for (const s of job.spots) if (s.found && !lacks(job, s)) for (const st of stationsOf(s)) if (st.keys.some(k => s.found[k])) stations.push({ ...st, L: lockStation(job, st) });
+  const key = JSON.stringify([job.scale, job.ceil, job.rooms, columnsOf(job), job.cross, job.spots.map(s => [s.id, s.x, s.y, s.dir, s.faced, s.ceil, s.shots, s.extra, s.found])]); if (kept.key === key) { for (const st of [...kept.stations, ...kept.over]) st.s = job.spots.find(s => s.id === st.s.id); return kept; }
+  const cross = job.cross || {}, stations = [], over = []; for (const s of job.spots) if (s.found && !lacks(job, s)) for (const st of stationsOf(s)) if (st.keys.some(k => s.found[k])) (st.above ? over : stations).push({ ...st, L: lockStation(job, st) });
   for (const r of job.rooms || []) { // a guessed room has to fit the corners seen in the photos, or it is dropped
     if (!r.guess || r.bad) continue; const mine = stations.filter(st => roomOf(job, st.s) === r), seen = mine.reduce((n, st) => n + st.L.seen, 0), fit = mine.reduce((n, st) => n + st.L.tied, 0); if (seen >= 4 && fit < seen * .4) { r.bad = true; for (const st of mine) st.L = lockStation(job, st); }
   }
-  const T = cross.list ? solveList(job, stations) : [];
+  const T = cross.list ? solveList(job, stations, over) : [];
   // ---- the cross reference: a thing seen from two or more spots ties those photos to each other, so let each spot be corrected by the others
   const ties = (cross.list ? [] : cross.same || []).map(keys => keys.map(key => { const [sid, k, n] = key.split('.'), st = stations.find(t => t.s.id === sid && t.keys.includes(k)), it = st?.s.found[k]?.items[+n.slice(1)]; return it && { st, i: st.keys.indexOf(k), it, key }; }).filter(Boolean)).filter(t => new Set(t.map(v => v.st)).size > 1);
   const sight = v => { const at = place(v.st.L, v.i, v.it.uv); return at && { L: v.st.L, i: v.i, uv: v.it.uv, x: at.x, y: at.y }; };
@@ -84,15 +88,15 @@ function settle(job) {
     }
     if (marks.length) st.L = lockStation(job, st, marks);
   }
-  kept = { key: JSON.stringify([job.scale, job.ceil, job.rooms, columnsOf(job), job.cross, job.spots.map(s => [s.id, s.x, s.y, s.dir, s.faced, s.ceil, s.shots, s.extra, s.found])]), stations, T }; return kept;
+  kept = { key: JSON.stringify([job.scale, job.ceil, job.rooms, columnsOf(job), job.cross, job.spots.map(s => [s.id, s.x, s.y, s.dir, s.faced, s.ceil, s.shots, s.extra, s.found])]), stations, over, T }; return kept;
 }
 
 /* When Claude has made its one list of real things (compare.js), the list says what is real and how many there are. Only the places are worked out here.
    Each single thing on the list becomes { e: the entry, sights: [{ key, st, L, i, uv, it }], x, y, give, miss } in feet. All photos and all things are solved together. */
-function solveList(job, stations) {
+function solveList(job, stations, over) {
   const ft = job.scale, T = job.cross.list.filter(e => e.kind === 'symbol').map(e => {
-    const sights = e.keys.map(key => { const [sid, k, c] = key.split('.'), st = stations.find(t => t.s.id === sid && t.keys.includes(k)), it = st?.s.found[k]?.items[+c.slice(1)]; return it && { key, k, st, i: st.keys.indexOf(k), uv: it.uv, it }; }).filter(Boolean); if (!sights.length) return { e, sights };
-    const lead = sights.reduce((a, b) => b.it.sure > a.it.sure ? b : a), [drop, sdDrop] = dropOf(e.what, lead.it.on, lead.st.L.H); return { e, sights, lead, drop, sdDrop: Math.max(.15, sdDrop), at: e.at && [e.at[0] / ft, -e.at[1] / ft], sdAt: Math.max(1.5, e.within ?? 4) * 1.2 };
+    const see = list => e.keys.map(key => { const [sid, k, c] = key.split('.'), st = list.find(t => t.s.id === sid && t.keys.includes(k)), it = st?.s.found[k]?.items[+c.slice(1)]; return it && { key, k, st, i: st.keys.indexOf(k), uv: it.uv, it }; }).filter(Boolean), sights = see(stations), high = see(over), at = e.at && [e.at[0] / ft, -e.at[1] / ft]; if (!sights.length) return { e, sights, high, at, lead: high[0] && high.reduce((a, b) => b.it.sure > a.it.sure ? b : a) };
+    const lead = sights.reduce((a, b) => b.it.sure > a.it.sure ? b : a), [drop, sdDrop] = dropOf(e.what, lead.it.on, lead.st.L.H); return { e, sights, high, lead, drop, sdDrop: Math.max(.15, sdDrop), at, sdAt: Math.max(1.5, e.within ?? 4) * 1.2 };
   });
   const guess = (t, not) => { const seen = t.sights.filter(v => v.st !== not && !v.st.L.blind).map(v => { const p = place(v.st.L, v.i, v.uv, { below: Math.min(t.drop, v.st.L.H * .5) }); return p && { L: v.st.L, i: v.i, uv: v.uv, x: p.x, y: p.y, give: p.give }; }).filter(Boolean); if (!seen.length) return t.at ? [...t.at, t.sdAt] : null; const m = seen.length > 1 && meeting(seen, t.e.what, t.lead.it.on), p = m || seen.reduce((a, b) => b.give < a.give ? b : a); return t.at && t.sdAt < p.give ? [...t.at, t.sdAt] : [p.x, p.y, Math.max(p.give, .5)]; };
   const marks = (st, from) => T.flatMap(t => { const mine = t.sights.filter(v => v.st === st), p = mine.length && from(t); return p ? mine.map(v => ({ i: v.i, uv: v.uv, p: [p[0], p[1]], drop: t.drop, sd: p[2] })) : []; });
@@ -104,11 +108,30 @@ function solveList(job, stations) {
     const miss = T.flatMap(t => (t.used || []).flatMap((v, n) => v.st === st && t.used.length > 1 ? [t.miss[n]] : [])).sort((a, b) => a - b); if (!miss.length || miss[miss.length >> 1] < 3) continue;
     const was = stations.map(o => ({ ...o.L })), m = marks(st, t => guess(t, st)); if (!m.length) continue; st.L = lockStation(job, { ...st, first: false }, m); const now = solve(); if (now < cost * .97) cost = now; else { stations.forEach((o, n) => { o.L = was[n]; }); solve(); }
   }
+  // Above the ceiling: a drop goes straight down to its sprinkler, so the sprinklers found from below say where these photos were taken from. Then the pipe itself can be measured.
+  for (const st of over) {
+    const m = T.flatMap(t => t.x == null ? [] : t.high.filter(v => v.st === st && v.it.what.startsWith('sprinkler.')).map(v => ({ i: v.i, uv: v.uv, p: [t.x, t.y], drop: 0, sd: Math.max(.5, .7 * t.give), of: t }))); if (m.length) st.L = lockStation(job, st, m); st.tied = new Set(m.map(o => o.of)).size;
+    st.marks = m;
+  }
+  // A branch line with a row of sprinklers on it is in a known place, so where it runs through a photo corrects the photo once more
+  if (over.length) { const rows = runsOf(job, [...stations, ...over], T).lines.filter(l => l.r && l.e.what === 'sprinkler.branch' && l.r.row.length && !l.r.arms.length); for (const st of over) {
+    const rails = rows.flatMap(({ vs, r }) => { const w = r.row.map(p => 1 / Math.max(.6, p.h.give) ** 2), W = w.reduce((a, b) => a + b, 0), off = r.row.reduce((s, p, i) => s + p.v * w[i], 0) / W, at = t => [r.u[0] * t + r.n[0] * off, r.u[1] * t + r.n[1] * off]; return vs.filter(v => v.st === st).map(v => ({ i: v.i, uv: [v.it.pts[0], v.it.pts.at(-1)], line: [at(-300), at(300)], sd: Math.max(r.row.length > 1 ? .5 : 1, 1 / Math.sqrt(W)) })); }); if (rails.length) { st.L = lockStation(job, st, st.marks, rails); st.tied += rails.length; }
+    if (st.tied) for (const t of T) if (t.x == null && !t.sights.length) for (const v of t.high) if (v.st === st && v.it.what.startsWith('sprinkler.')) { const p = place(st.L, v.i, v.uv, { room: null }), g = p && Math.max(p.give, 1); if (p && g < (t.flat?.give ?? 6)) t.flat = { x: p.x, y: p.y, give: g }; }
+  } }
   return T;
+}
+// Where everything on the list is so far, on the sheet, for the next photos to be matched to
+export function placesSoFar(job) { const ft = job.scale, out = new Map(); for (const t of settle(job).T) { const p = t.x != null ? [t.x, t.y] : t.flat ? [t.flat.x, t.flat.y] : t.at; if (p) out.set(t.e, [p[0] * ft, -p[1] * ft]); } return out; }
+// A drop seen only from above has a sprinkler under it. When one that was found from below is close enough, they are the same: [[entry from below, entry from above]]
+export function looseDrops(job) {
+  const { T } = settle(job), photo = k => k.split('.').slice(0, 2).join('.'), heads = T.filter(t => t.sights.length && t.x != null && t.e.what === 'sprinkler.head'), pairs = [];
+  for (const d of T) if (!d.sights.length && d.high?.length && ['sprinkler.head', 'sprinkler.drop'].includes(d.e.what)) { const p = d.flat || d.at && { x: d.at[0], y: d.at[1], give: Math.max(2, d.e.within ?? 4) }; if (p) for (const h of heads) { const far = Math.hypot(p.x - h.x, p.y - h.y); if (far < Math.min(d.e.what === 'sprinkler.head' ? 6 : 3, 1.6 * Math.hypot(p.give, h.give, 1)) && !h.e.keys.some(k => d.e.keys.some(q => photo(q) === photo(k)))) pairs.push([far, h.e, d.e]); } }
+  const used = new Set(), out = []; for (const [, h, d] of pairs.sort((a, b) => a[0] - b[0])) if (!used.has(d) && !used.has(h)) { used.add(d); used.add(h); out.push([h, d]); } return out;
 }
 // Pairs that Claude should look at once more: two entries of one kind that could be the same thing, a sighting that does not fit its entry, and rings that were left off the list
 export function doubtful(job) {
-  const { T } = settle(job), c = job.cross, out = [], apart = new Set((c.apart || []).flatMap(([a, b]) => [a + '|' + b, b + '|' + a])), photo = k => k.split('.').slice(0, 2).join('.'), best = t => t.sights.reduce((a, b) => (b.it.wide || 0) + b.it.sure / 1e3 > (a.it.wide || 0) + a.it.sure / 1e3 ? b : a), live = T.filter(t => t.x != null);
+  const { T } = settle(job), c = job.cross, out = [], // things seen only from above a ceiling cannot be measured against each other, so they are left as Claude sorted them
+    apart = new Set((c.apart || []).flatMap(([a, b]) => [a + '|' + b, b + '|' + a])), photo = k => k.split('.').slice(0, 2).join('.'), best = t => t.sights.reduce((a, b) => (b.it.wide || 0) + b.it.sure / 1e3 > (a.it.wide || 0) + a.it.sure / 1e3 ? b : a), live = T.filter(t => t.x != null);
   for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
     const a = live[i], b = live[j]; if (a.e.what !== b.e.what || a.sights.some(v => b.sights.some(w => photo(v.key) === photo(w.key) || apart.has(v.key + '|' + w.key)))) continue; // one photo shows both, so they are two
     const far = Math.hypot(a.x - b.x, a.y - b.y); if (far < Math.min(9, Math.max(3, 1.6 * Math.hypot(a.give, b.give)))) out.push({ sort: 'twins', what: a.e.what, a: best(a).key, b: best(b).key, far });
@@ -117,31 +140,60 @@ export function doubtful(job) {
   for (const key of c.left || []) { const [sid, k, n] = key.split('.'); if (n[0] !== 'i') continue; const s = job.spots.find(s => s.id === sid), it = s?.found?.[k]?.items[+n.slice(1)]; if (!it) continue; const near = T.filter(t => t.sights.length && t.e.what === it.what && !t.sights.some(v => photo(v.key) === photo(key))); if (near.length) { const st = kept.stations.find(o => o.s.id === sid && o.keys.includes(k)), p = st && !st.L.blind && place(st.L, st.keys.indexOf(k), it.uv), d = t => p && t.x != null ? Math.hypot(p.x - t.x, p.y - t.y) : 99, t = near.reduce((a, b) => d(b) < d(a) ? b : a); out.push({ sort: 'left', what: it.what, a: best(t).key, b: key, far: d(t) < 99 ? d(t) : null }); } }
   const rank = { left: 0, odd: 1, twins: 2 }; return out.sort((a, b) => rank[a.sort] - rank[b.sort] || (b.miss ?? 0) - (a.miss ?? 0) || (a.far ?? 0) - (b.far ?? 0));
 }
+// Long things: one run for each entry, from every photo that shows it, the sprinklers it feeds, and where Claude says it is
+function runsOf(job, every, T) {
+  const ft = job.scale || 1, c = job.cross;
+  const tracesOf = (e, set) => e.keys.map(key => { const [sid, k, n] = key.split('.'), st = every.find(o => o.s.id === sid && o.keys.includes(k)), it = st?.s.found[k]?.[set]?.[+n.slice(1)]; return it && { key, k, st, it, i: st.keys.indexOf(k) }; }).filter(Boolean), flat = v => v.st.above ? !v.st.tied : v.st.L.blind, onto = v => v.it.pts.map(q => place(v.st.L, v.i, q, v.st.above ? { room: null } : {})).filter(q => q && q.away < 90), toFeet = e => e.at && e.at.map(p => [p[0] / ft, -p[1] / ft]);
+  const lines = []; for (const e of c.list.filter(e => e.kind === 'line')) {
+    const vs = tracesOf(e, 'runs'); if (!vs.length) continue; const told = toFeet(e), chord = told && told.length > 2 && [told.at(-1)[0] - told[0][0], told.at(-1)[1] - told[0][1]], bent = chord && Math.max(...told.map(p => Math.abs((p[0] - told[0][0]) * chord[1] - (p[1] - told[0][1]) * chord[0]) / (Math.hypot(...chord) || 1))) > 2.5;
+    const traces = vs.flatMap(v => { if (flat(v)) return []; const all = onto(v), near = all.filter(q => q.give < 5), p = near.length > 1 ? near : all; if (p.length < 2) return []; const s = straight(p), at = e => p.reduce((a, b) => Math.hypot(b.x - e[0], b.y - e[1]) < Math.hypot(a.x - e[0], a.y - e[1]) ? b : a).give; return [{ ...s, ends: [at(s.a), at(s.b)], give: Math.max(.5, 1.2 / Math.sqrt(p.reduce((s, q) => s + 1 / q.give ** 2, 0))) }]; }), side = new Set((e.arms || []).map(key => T.find(t => t.e.keys.includes(key)))), heads = (e.serves || []).map(key => T.find(t => t.e.keys.includes(key))).filter((t, i, l) => t?.x != null && l.indexOf(t) === i).map(t => ({ x: t.x, y: t.y, give: t.give, side: side.has(t) }));
+    lines.push({ e, vs, bent, told, r: bent ? null : runOf({ told, solid: e.solid, within: e.within ?? 4, traces, heads }) });
+  }
+  return { lines, tracesOf, onto, toFeet };
+}
+// The same pipe can be listed twice when a survey is sorted in parts. A sprinkler hangs from one branch line, so two lines that feed the same one are one line. So are two that lie on top of each other or follow on.
+export function sameRuns(job) {
+  const { stations, over, T } = settle(job), { lines } = runsOf(job, [...stations, ...over], T), c = job.cross, photos = e => new Set(e.keys.map(k => k.split('.').slice(0, 2).join('.'))), of = k => c.list.find(e => e.keys.includes(k)), out = [];
+  for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+    const A = lines[i], B = lines[j]; if (A.e.what !== B.e.what) continue; const fedA = (A.e.serves || []).map(of).filter(Boolean), fed = (B.e.serves || []).map(of).some(e => e && fedA.includes(e)), pa = photos(A.e), both = [...photos(B.e)].some(p => pa.has(p));
+    let near = false; if (A.r && B.r && Math.abs(A.r.u[0] * B.r.u[1] - A.r.u[1] * B.r.u[0]) < .2) { const q = B.r.at((B.r.lo + B.r.hi) / 2), off = Math.abs(q[0] * A.r.n[0] + q[1] * A.r.n[1] - A.r.off), s = [B.r.at(B.r.lo), B.r.at(B.r.hi)].map(p => p[0] * A.r.u[0] + p[1] * A.r.u[1]).sort((x, y) => x - y), gap = Math.max(s[0] - A.r.hi, A.r.lo - s[1]); near = off < Math.min(3, Math.max(1.5, .8 * (A.r.give + B.r.give))) && gap < 6; } if (A.r && B.r && fed && !near) { const q = B.r.at((B.r.lo + B.r.hi) / 2), off = Math.abs(q[0] * A.r.n[0] + q[1] * A.r.n[1] - A.r.off); near = off < 6 && Math.abs(A.r.u[0] * B.r.u[1] - A.r.u[1] * B.r.u[0]) < .35; }
+    if (near && !(both && !fed)) out.push([A.e, B.e]);
+  } return out;
+}
 // The marks for a job with a list: one for each real thing
-function listed(job, stations, T) {
-  const ft = job.scale || 1, spots = new Map(), out = [], c = job.cross, done = new Set(Object.keys(job.decided || {})), lost = (key, what, blind) => { const [sid, k] = key.split('.'), s = spots.get(sid); if (s) { s.far++; s.lost.push({ k, what, blind }); } };
-  for (const s of job.spots) { const mine = stations.filter(st => st.s === s); if (!mine.length) continue; const all = { ...mine.reduce((a, b) => b.keys.length > a.keys.length ? b : a).L, far: 0, lost: [], blind: mine.some(st => st.L.blind), ways: {} }; spots.set(s.id, all); for (const { L, keys } of mine) if (!L.blind) keys.forEach((k, i) => { all.ways[k] = Math.round((Math.atan2(L.views[i].F[0], L.views[i].F[1]) * 180 / Math.PI + 360) % 360); }); }
+function listed(job, stations, over, T) {
+  const ft = job.scale || 1, spots = new Map(), out = [], c = job.cross, every = [...stations, ...over], done = new Set(Object.keys(job.decided || {})), lost = (key, what, blind) => { const [sid, k] = key.split('.'), s = spots.get(sid); if (s) { s.far++; s.lost.push({ k, what, blind }); } };
+  for (const s of job.spots) { const mine = every.filter(st => st.s === s); if (!mine.length) continue; const all = { ...mine.reduce((a, b) => b.keys.length > a.keys.length ? b : a).L, far: 0, lost: [], blind: mine.some(st => !st.above && st.L.blind), ways: {} }; spots.set(s.id, all); for (const { L, keys } of mine) if (!L.blind) keys.forEach((k, i) => { all.ways[k] = Math.round((Math.atan2(L.views[i].F[0], L.views[i].F[1]) * 180 / Math.PI + 360) % 360); }); }
   const seenOf = (v, line) => ({ spot: v.st.s.id, k: v.k, uv: v.uv || mid(v.it.pts), line: line && v.it.pts }), sureOf = (e, vs) => Math.min(99, Math.round(Math.max(...vs.map(v => v.it.sure)) * .6 + e.sure * .4) + (new Set(vs.map(v => v.st)).size > 1 ? 5 : 0)), doubtOf = (e, vs) => e.doubt || (vs.every(v => v.it.doubt) ? vs[0].it.doubt : '') || (/may be two|could be two/i.test(e.note) ? 'This may be two.' : '');
-  const make = (e, vs, line, more) => out.push({ ...tidy({ keys: e.keys, what: e.what, sure: sureOf(e, vs), doubt: '', reads: e.reads || vs.map(v => v.it.reads).find(Boolean) || '', seen: vs.map(v => seenOf(v, line)), two: new Set(vs.map(v => v.st)).size > 1, ...more }), note: e.note.replace(/\.$/, ''), high: more.high ?? null, wall: more.wall, alone: more.alone });
+  const make = (e, vs, line, more) => out.push({ ...tidy({ keys: e.keys, what: e.what, sure: sureOf(e, vs), doubt: '', reads: e.reads || vs.map(v => v.it.reads).find(Boolean) || '', seen: vs.map(v => seenOf(v, line)), two: new Set(vs.map(v => v.st)).size > 1, ...more }), note: e.note.replace(/\.$/, ''), high: more.high ?? null, wall: more.wall, alone: more.alone, serves: e.serves });
   for (const t of T) {
-    const { e, sights: vs, lead } = t; if (!vs.length) continue; const hangs = lead.it.on === 'hanging' || e.what === 'mech.fan', wall = !hangs && lead.it.on === 'wall', from = new Set(vs.map(v => v.st)).size, order = [lead, ...vs.filter(v => v !== lead)], ceil = heightAt(job, lead.st.s); let doubt = doubtOf(e, vs), at = t.x != null ? { x: t.x, y: t.y, give: t.give } : null;
+    const { e, sights: vs, high = [], lead } = t; if (!lead) continue; let doubt = doubtOf(e, [...vs, ...high]);
+    if (!vs.length) { // seen only from above a ceiling: measured on the level of the pipe when it is part of it, or else where Claude judged it to be
+      const judged = t.at && { x: t.at[0], y: t.at[1], give: Math.max(2, e.within ?? 4) }, p = t.flat && (!judged || t.flat.give < judged.give) ? t.flat : judged; if (!p) { for (const v of high) lost(v.key, e.what, false); continue; } make(e, [lead, ...high.filter(v => v !== lead)], false, { give: p.give, doubt: doubt || (p.give > 5 ? 'Its place is rough.' : '') }); out.at(-1).pts = [[p.x, p.y]]; continue; }
+    const hangs = lead.it.on === 'hanging' || e.what === 'mech.fan', wall = !hangs && lead.it.on === 'wall', from = new Set(vs.map(v => v.st)).size, order = [lead, ...vs.filter(v => v !== lead), ...high], ceil = heightAt(job, lead.st.s); let at = t.x != null ? { x: t.x, y: t.y, give: t.give } : null;
     if (!at && t.at) at = { x: t.at[0], y: t.at[1], give: Math.max(4, e.within) }; if (!at) { for (const v of vs) lost(v.key, e.what, v.st.L.blind); continue; }
-    if (wall && from < 2 && t.x != null) { const p = place(lead.st.L, lead.i, lead.uv); if (p && p.on !== 'ceiling') at = { x: p.x, y: p.y, give: Math.max(at.give, p.give) }; } // on a wall of the room, so follow the sight line to that wall
+    if (wall && from < 2 && t.x != null) { const p = place(lead.st.L, lead.i, lead.uv); if (p && p.on !== 'ceiling' && (!t.at || Math.hypot(p.x - t.at[0], p.y - t.at[1]) < Math.max(3, e.within ?? 4))) at = { x: p.x, y: p.y, give: Math.max(at.give, p.give) }; else if (t.at && (e.within ?? 4) < at.give) at = { x: t.at[0], y: t.at[1], give: e.within }; } // follow the sight line to the wall of the room, unless Claude says it is on a wall inside it
     const rooms = [...new Set(vs.map(v => roomOf(job, v.st.s)))], r = !wall && rooms.length === 1 && rooms[0]; if (r) { const x = Math.min(Math.max(at.x, r.x0 / ft + .5), r.x1 / ft - .5), y = Math.min(Math.max(at.y, -r.y1 / ft + .5), -r.y0 / ft - .5), off = Math.hypot(x - at.x, y - at.y); if (off > 0 && off < 6) at = { x, y, give: Math.max(at.give, off + 1) }; } // seen only from inside one room, and just past its wall
     const odd = t.used?.length > 1 && t.used.some((v, n) => t.miss[n] > 5 && t.miss[n] * .009 * Math.hypot(t.x - v.L.cam[0], t.y - v.L.cam[1]) > Math.max(2, at.give)); if (odd) { at.give = Math.max(at.give, 3); doubt ||= 'The photos do not agree on where this is.'; } if (t.at && t.x != null && Math.hypot(at.x - t.at[0], at.y - t.at[1]) > Math.max(6, 3 * (e.within ?? 4))) { at.give = Math.max(at.give, 4); doubt ||= 'Claude and the measuring do not agree on where this is.'; } if (at.give > 3) doubt ||= 'Its place is rough.';
     make(e, order, false, { give: at.give, doubt, high: wall && t.x != null ? Math.max(1, ceil - t.low) : hangs && from > 1 && t.low ? ceil - t.low : null, wall, alone: hangs && from < 2 }); out.at(-1).pts = [[at.x, at.y]];
   }
-  // long and large things: every trace of one entry is laid on the ceiling, and they make one mark together
-  for (const e of c.list.filter(e => e.kind !== 'symbol')) {
-    const area = e.kind === 'area', vs = e.keys.map(key => { const [sid, k, n] = key.split('.'), st = stations.find(o => o.s.id === sid && o.keys.includes(k)), it = st?.s.found[k]?.[area ? 'areas' : 'runs'][+n.slice(1)]; return it && { key, k, st, it, i: st.keys.indexOf(k) }; }).filter(Boolean); if (!vs.length) continue;
-    const parts = vs.flatMap(v => { if (v.st.L.blind) return []; const p = v.it.pts.map(q => place(v.st.L, v.i, q)).filter(q => q && q.away < 90); return p.length < (area ? 3 : 2) ? [] : [{ p, give: Math.max(...p.map(q => q.give)) }]; }).sort((a, b) => a.give - b.give), told = e.at && e.at.map(p => [p[0] / ft, -p[1] / ft]); let pts = null, give = 99;
-    if (area && parts.length) { const w = parts.map(o => 1 / Math.max(.5, o.give) ** 2), W = w.reduce((a, b) => a + b, 0), edge = f => parts.reduce((s, o, n) => s + f(o.p) * w[n], 0) / W, X = f => p => f(...p.map(q => q.x)), Y = f => p => f(...p.map(q => q.y)); pts = [[edge(X(Math.min)), edge(Y(Math.max))], [edge(X(Math.max)), edge(Y(Math.min))]]; give = parts[0].give; }
-    if (!area && parts.length) { let L = { ...straight(parts[0].p), give: parts[0].give }; for (const o of parts.slice(1)) { const B = { ...straight(o.p), give: o.give }, j = sameLine(L, B); if (j) L = { ...j, give: Math.max(.7 * Math.max(L.give, B.give), Math.min(L.give, B.give)) }; } pts = [L.a, L.b]; give = L.give; }
-    if (told && (!pts || (e.within ?? 4) < give)) { pts = told; give = Math.max(1, e.within ?? 4); } if (!pts) { for (const v of vs) lost(v.key, e.what, v.st.L.blind); continue; } if (!area && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1) continue;
+  const { lines, tracesOf, onto, toFeet } = runsOf(job, every, T);
+  const pipe = w => lines.filter(l => l.r && l.e.what === 'sprinkler.' + w); for (const m of pipe('main')) for (const b of pipe('branch')) { const fed = (m.e.serves || []).some(k => b.e.keys.includes(k)); if (fed || !m.e.serves?.length) b.met = meetUp(m.r, b.r, fed ? 15 : 8) || b.met; } for (const b of pipe('branch')) if (!b.met) for (const m of pipe('main')) if (meetUp(m.r, b.r, 6)) break; // every branch line starts at a main
+  // Pipe over one room stays inside it
+  for (const l of lines) if (l.r) { const inside = l.r.row.map(p => roomOf(job, { x: p.h.x * ft, y: -p.h.y * ft })).find(Boolean); if (inside) { const t = [[inside.x0, inside.y0], [inside.x1, inside.y1]].map(([x, y]) => [x / ft, -y / ft]), k = Math.abs(l.r.u[0]) > .99 ? 0 : Math.abs(l.r.u[1]) > .99 ? 1 : -1; if (k >= 0) { const [a, b] = [t[0][k], t[1][k]].map(v => v * Math.sign(l.r.u[k])).sort((p, q) => p - q); l.r.lo = Math.max(l.r.lo, a + .3); l.r.hi = Math.min(l.r.hi, b - .3); } } }
+  for (const { e, vs, bent, told, r } of lines) {
+    const parts = r ? piecesOf(r) : bent ? told.slice(1).reduce((l, p, i) => { const ok = e.solid?.[i] !== false; if (l.at(-1)?.solid === ok) l.at(-1).pts.push(p); else l.push({ pts: [told[i], p], solid: ok }); return l; }, []) : []; if (!parts.length || !r && !bent) { for (const v of vs) lost(v.key, e.what, false); continue; } if (Math.max(...parts.map(p => Math.hypot(p.pts.at(-1)[0] - p.pts[0][0], p.pts.at(-1)[1] - p.pts[0][1]))) < .8) continue;
+    const size = p => Math.hypot(p.pts.at(-1)[0] - p.pts[0][0], p.pts.at(-1)[1] - p.pts[0][1]) + (p.solid ? 100 : 0), first = parts.reduce((a, b) => size(b) > size(a) ? b : a), give = r ? r.give : Math.max(1, e.within ?? 4);
+    make(e, vs, true, { give, doubt: doubtOf(e, vs) || (give > 5 ? 'Its place is rough.' : '') }); Object.assign(out.at(-1), { pts: first.pts, dashed: !first.solid, more: [...parts.filter(p => p !== first).map(p => ({ pts: p.pts, solid: p.solid })), ...(r?.arms || []).map(a => ({ pts: [a.from, a.to], solid: false, arm: true }))] });
+  }
+  for (const e of c.list.filter(e => e.kind === 'area')) {
+    const vs = tracesOf(e, 'areas'); if (!vs.length) continue; const parts = vs.flatMap(v => { if (v.st.above || v.st.L.blind) return []; const p = onto(v); return p.length < 3 ? [] : [{ p, give: Math.max(...p.map(q => q.give)) }]; }).sort((a, b) => a.give - b.give), told = toFeet(e); let pts = null, give = 99;
+    if (parts.length) { const w = parts.map(o => 1 / Math.max(.5, o.give) ** 2), W = w.reduce((a, b) => a + b, 0), edge = f => parts.reduce((s, o, n) => s + f(o.p) * w[n], 0) / W, X = f => p => f(...p.map(q => q.x)), Y = f => p => f(...p.map(q => q.y)); pts = [[edge(X(Math.min)), edge(Y(Math.max))], [edge(X(Math.max)), edge(Y(Math.min))]]; give = parts[0].give; }
+    if (told && (!pts || (e.within ?? 4) < give)) { pts = told; give = Math.max(1, e.within ?? 4); } if (!pts) { for (const v of vs) lost(v.key, e.what, v.st.L.blind); continue; } if (Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1) continue;
     make(e, vs, true, { give, doubt: doubtOf(e, vs) || (give > 5 ? 'Its place is rough.' : '') }); out.at(-1).pts = pts;
   }
-  const branches = out.filter(o => o.layer === 'sprinkler' && o.type === 'branch' && o.pts.length === 2); for (const o of out) if (o.layer === 'sprinkler' && o.type === 'head') { const [x, y] = o.pts[0]; let best = null; for (const l of branches) { const [a, b] = l.pts, dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1, t = ((x - a[0]) * dx + (y - a[1]) * dy) / n, off = Math.abs((x - a[0]) * dy - (y - a[1]) * dx) / n; if (l.give <= o.give && t > -4 && t < n + 4 && off < Math.max(1, o.give) && off < (best?.off ?? 9e9)) best = { off, at: [a[0] + dx / n * t, a[1] + dy / n * t] }; } if (best) o.pts = [best.at]; } // a sprinkler sits on its branch line
-  const list = out.map(o => ({ ...o, pts: o.pts.map(([x, y]) => [x * ft, -y * ft]) })).filter(o => !o.keys.some(k => done.has(k)) && !already(job, o, ft)), rank = o => { const l = LAYERS.findIndex(l => l.id === o.layer); return (o.doubt || o.sure < 60 ? 1e4 : 0) + l * 100 + LAYERS[l].types.findIndex(t => t.id === o.type); };
+  const branches = out.filter(o => o.layer === 'sprinkler' && o.type === 'branch' && o.pts.length === 2 && !o.serves?.length); for (const o of out) if (o.layer === 'sprinkler' && o.type === 'head') { const [x, y] = o.pts[0]; let best = null; for (const l of branches) { const [a, b] = l.pts, dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1, t = ((x - a[0]) * dx + (y - a[1]) * dy) / n, off = Math.abs((x - a[0]) * dy - (y - a[1]) * dx) / n; if (l.give <= o.give && t > -4 && t < n + 4 && off < Math.max(1, o.give) && off < (best?.off ?? 9e9)) best = { off, at: [a[0] + dx / n * t, a[1] + dy / n * t] }; } if (best) o.pts = [best.at]; } // a sprinkler sits on its branch line, when Claude did not say which ones a line feeds
+  const sheetOf = p => p.map(([x, y]) => [x * ft, -y * ft]), list = out.map(o => ({ ...o, pts: sheetOf(o.pts), ...(o.more && { more: o.more.map(m => ({ ...m, pts: sheetOf(m.pts) })) }) })).filter(o => !o.keys.some(k => done.has(k)) && !already(job, o, ft)), rank = o => { const l = LAYERS.findIndex(l => l.id === o.layer); return (o.doubt || o.sure < 60 ? 1e4 : 0) + l * 100 + LAYERS[l].types.findIndex(t => t.id === o.type); };
   return { list: list.sort((a, b) => rank(a) - rank(b) || b.sure - a.sure), spots };
 }
 
@@ -149,7 +201,7 @@ function listed(job, stations, T) {
    Also returns how each spot's position was worked out; far counts things it saw but could not place.
    job.cross is what Claude concluded from comparing the photos: { photos: { 'spot.photo': { faces, tilt, sure } }, same: [[item keys]], apart: [[key, key]], wrong: { key: note } } */
 export function suggest(job) {
-  const spots = new Map(), pts = [], runs = [], areas = [], cross = job.cross || {}, { stations, T } = settle(job); if (cross.list) return listed(job, stations, T);
+  const spots = new Map(), pts = [], runs = [], areas = [], cross = job.cross || {}, { stations, over, T } = settle(job); if (cross.list) return listed(job, stations, over, T);
 
   for (const s of job.spots) {
     const mine = stations.filter(st => st.s === s); if (!mine.length) continue; const main = mine.reduce((a, b) => b.keys.length > a.keys.length ? b : a).L, inside = !!roomOf(job, s), all = { ...main, far: 0, lost: [], blind: mine.some(st => st.L.blind), ways: {} }; spots.set(s.id, all);

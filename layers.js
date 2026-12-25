@@ -22,6 +22,7 @@ export const LAYERS = [
     { id: 'main',   name: 'Cross main',   kind: 'line', w: 3.2, fields: ['size', 'bottom', 'note'] },
     { id: 'branch', name: 'Branch line',  kind: 'line', w: 1.7, fields: ['size', 'nipple', 'head', 'spacing', 'note'] },
     { id: 'head',   name: 'Sprinkler',    kind: 'symbol', fields: ['head', 'note'] },
+    { id: 'drop',   name: 'Drop',         kind: 'symbol', fields: ['size', 'note'] },
     { id: 'riser',  name: 'Riser',        kind: 'symbol', fields: ['size', 'note'] },
     { id: 'valve',  name: 'Valve',        kind: 'symbol', fields: ['size', 'note'] },
     { id: 'fdc',    name: 'Fire dept. connection', kind: 'symbol', fields: ['size', 'note'] },
@@ -93,6 +94,7 @@ const boxed = s => {
 };
 const SHAPES = {
   'sprinkler.head':  () => [{ c: [0, 0, .66], f: 'white' }, { c: [0, 0, .22], f: 'solid' }],
+  'sprinkler.drop':  () => [{ c: [0, 0, .75] }, { p: [-.36, -.16, 0, .3, .36, -.16] }],
   'sprinkler.riser': () => [{ c: [0, 0, .75], f: 'solid' }],
   'sprinkler.valve': () => [{ p: [-1, -.6, -1, .6, 0, 0], z: 1, f: 'white' }, { p: [1, -.6, 1, .6, 0, 0], z: 1, f: 'white' }],
   'sprinkler.fdc':   () => [{ p: [0, 1.1, 0, .1] }, { p: [0, .1, -.62, -.62] }, { p: [0, .1, .62, -.62] }, { c: [-.75, -.75, .24], f: 'white' }, { c: [.75, -.75, .24], f: 'white' }],

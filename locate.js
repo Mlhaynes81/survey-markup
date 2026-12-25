@@ -39,6 +39,7 @@ function gather(job) {
   const out = [], add = (kind, i, data) => out.push({ kind, i, data });
   job.photos.forEach((p, i) => { if (job.room) { (p.corners || []).forEach(d => add('corner', i, d)); (p.edges || []).forEach(d => add('edge', i, d)); } if (job.columns?.length) (p.columns || []).forEach(d => add('column', i, d)); });
   (job.marks || []).forEach((m, k) => out.push({ kind: 'mark', i: m.i, data: m.uv, k })); // things already placed from other spots
+  (job.rails || []).forEach((m, k) => out.push({ kind: 'rail', i: m.i, data: m.uv, k })); // pipe whose place is known from the sprinklers on it: [two points on it in the photo]
   return out;
 }
 // How far a seen thing is from where known thing k should appear, or null if k cannot be in that photo
@@ -52,16 +53,16 @@ function missOf(o, k, s, known) {
     const c = known.columns[k], lo = at(c, -2.5), hi = at(c, s.H + s.top); if (!lo || !hi) return null; const A = see(lo), B = see(hi), r = [offLine(see(o.data.foot), A, B)];
     if (o.data.top) { const t = see(o.data.top); r.push(t[0] - B[0], (t[1] - B[1]) * .8); } return r;
   }
-  // edge: compare with the part of that wall's top edge the photo is looking at
-  const [a, b] = known.walls[k], hit = o.data.map(q => { const d = rayOf(V, q); return d[2] > .03 ? [s.cam[0] + d[0] / d[2] * s.H, s.cam[1] + d[1] / d[2] * s.H] : null; }); if (!hit[0] || !hit[1]) return null;
+  // edge or rail: compare with the part of that wall's top edge, or of that pipe, the photo is looking at
+  const [a, b] = o.kind === 'rail' ? known.rails[k].line : known.walls[k], hit = o.data.map(q => { const d = rayOf(V, q); return d[2] * Math.sign(s.H) > .03 ? [s.cam[0] + d[0] / d[2] * s.H, s.cam[1] + d[1] / d[2] * s.H] : null; }); if (!hit[0] || !hit[1]) return null;
   const dx = b[0] - a[0], dy = b[1] - a[1], t = hit.map(h => ((h[0] - a[0]) * dx + (h[1] - a[1]) * dy) / (dx * dx + dy * dy)); if (Math.max(...t) < -.15 || Math.min(...t) > 1.15 || Math.abs(t[0] - t[1]) < 1e-6) return null;
-  const m = t.map(v => at([a[0] + v * dx, a[1] + v * dy], s.H)); if (!m[0] || !m[1]) return null; const [A, B] = m.map(see); return o.data.map(q => offLine(see(q), A, B));
+  const m = t.map(v => at([a[0] + v * dx, a[1] + v * dy], s.H)); if (!m[0] || !m[1]) return null; const [A, B] = m.map(see), loose = o.kind === 'rail' ? Math.hypot(1, .4 * known.rails[k].sd / Math.max(1, Math.hypot(hit[0][0] - s.cam[0], hit[0][1] - s.cam[1])) * V.f / Math.max(V.w, V.h) * K / NOISE) : 1; return o.data.map(q => offLine(see(q), A, B) / loose);
 }
 const sizeOf = r => Math.sqrt(r.reduce((a, b) => a + b * b, 0) / r.length);
 // Best one-to-one pairing of seen and known things, nearest first
 function pair(obs, s, known, gate) {
-  const all = []; obs.forEach((o, n) => { if (o.kind === 'mark') { const r = missOf(o, o.k, s, known), m = r && sizeOf(r); if (r && m < gate * 1.6) all.push({ n, k: o.k, m }); return; } const list = o.kind === 'column' ? known.columns : known.corners; for (let k = 0; k < list.length; k++) { const r = missOf(o, k, s, known); if (r) { const m = sizeOf(r); if (m < gate) all.push({ n, k, m }); } } });
-  all.sort((a, b) => a.m - b.m); const picks = new Map(), taken = new Set(); for (const c of all) { const o = obs[c.n], own = o.kind + o.i + '>' + c.k; if (picks.has(c.n) || (o.kind !== 'edge' && o.kind !== 'mark' && taken.has(own))) continue; picks.set(c.n, c.k); taken.add(own); } return picks;
+  const all = []; obs.forEach((o, n) => { if (o.kind === 'mark' || o.kind === 'rail') { const r = missOf(o, o.k, s, known), m = r && sizeOf(r); if (r && m < gate * 1.6) all.push({ n, k: o.k, m }); return; } const list = o.kind === 'column' ? known.columns : known.corners; for (let k = 0; k < list.length; k++) { const r = missOf(o, k, s, known); if (r) { const m = sizeOf(r); if (m < gate) all.push({ n, k, m }); } } });
+  all.sort((a, b) => a.m - b.m); const picks = new Map(), taken = new Set(); for (const c of all) { const o = obs[c.n], own = o.kind + o.i + '>' + c.k; if (picks.has(c.n) || (!['edge', 'mark', 'rail'].includes(o.kind) && taken.has(own))) continue; picks.set(c.n, c.k); taken.add(own); } return picks;
 }
 
 const soft = r => { const a = Math.abs(r) / NOISE; return a < 2 ? r / NOISE : Math.sign(r) * Math.sqrt(4 * a - 4); }; // one bad reading must not drag the answer
@@ -85,12 +86,12 @@ function eliminate(M) { // solves in place, last columns become the answer
           room: { x0, y0, x1, y1 } or null, columns: [[x, y]], sdCam, sdHead, sdH, sdF }
    guess: true means the phone gave no angles for that photo. */
 export function lock(job) {
-  const spread = spreadOf(job), blank = spread.map(() => 0), obs = gather(job), known = { corners: job.room ? corners(job.room) : [], walls: job.room ? walls(job.room) : [], columns: (job.columns || []).filter(c => Math.hypot(c[0] - job.cam[0], c[1] - job.cam[1]) < 80), marks: job.marks || [] };
+  const spread = spreadOf(job), blank = spread.map(() => 0), obs = gather(job), known = { corners: job.room ? corners(job.room) : [], walls: job.room ? walls(job.room) : [], columns: (job.columns || []).filter(c => Math.hypot(c[0] - job.cam[0], c[1] - job.cam[1]) < 80), marks: job.marks || [], rails: job.rails || [] };
   // Columns repeat and rooms are square, so try many facings and small shifts first, and keep the few that explain the photos best
   const tries = [], CAP = 70, shifts = obs.length ? [[0, 0], [1.3, 0], [-1.3, 0], [0, 1.3], [0, -1.3]] : [[0, 0]], reach = obs.length ? job.reach ?? 32 : 0;
   for (let t = -reach; t <= reach; t += 2) for (const [dx, dy] of shifts) {
     const q = blank.slice(); q[0] = dx; q[1] = dy; q[2] = t; const s = unpack(q, job); let cost = (dx / spread[0]) ** 2 + (dy / spread[1]) ** 2 + (t / spread[2]) ** 2;
-    for (const o of obs) { let m = CAP; const n = o.kind === 'mark' ? o.k + 1 : o.kind === 'column' ? known.columns.length : 4; for (let k = o.kind === 'mark' ? o.k : 0; k < n; k++) { const r = missOf(o, k, s, known); if (r) m = Math.min(m, sizeOf(r)); } cost += (m / 22) ** 2; }
+    for (const o of obs) { let m = CAP; const own = o.kind === 'mark' || o.kind === 'rail', n = own ? o.k + 1 : o.kind === 'column' ? known.columns.length : 4; for (let k = own ? o.k : 0; k < n; k++) { const r = missOf(o, k, s, known); if (r) m = Math.min(m, sizeOf(r)); } cost += (m / 22) ** 2; }
     tries.push({ q, cost });
   }
   tries.sort((a, b) => a.cost - b.cost); const starts = []; for (const t of tries) { if (starts.length >= 5) break; if (starts.every(u => Math.abs(wrap(u.q[2] - t.q[2])) > 3)) starts.push(t); }
@@ -101,9 +102,9 @@ export function lock(job) {
   const best = ends[0], rival = ends.find(e => Math.hypot(e.q[0] - best.q[0], e.q[1] - best.q[1]) > 1.5 || Math.abs(wrap(e.q[2] - best.q[2])) > 4);
   // How sure: the usual least squares error estimate
   const n = blank.length, M = best.J.map((a, i) => [...best.J.map(b => a.reduce((s, v, k) => s + v * b[k], 0)), ...blank.map((_, j) => +(i === j))]), ok = eliminate(M), S = ok ? M.map(r => r.slice(n)) : blank.map((_, i) => blank.map((_, j) => i === j ? spread[i] ** 2 : 0));
-  const s = unpack(best.q, job), used = { corner: 0, edge: 0, column: 0, mark: 0 }; for (const k of best.picks.keys()) used[obs[k].kind]++;
+  const s = unpack(best.q, job), used = { corner: 0, edge: 0, column: 0, mark: 0, rail: 0 }; for (const k of best.picks.keys()) used[obs[k].kind]++;
   const miss = best.r.slice(n), rms = miss.length ? NOISE * Math.sqrt(miss.reduce((a, b) => a + b * b, 0) / miss.length) : null;
-  return { ...s, q: best.q, S, job, keep: { obs, picks: best.picks, known }, used, seen: obs.length, pairs: [...best.picks].map(([n, k]) => ({ ...obs[n], to: obs[n].kind === 'column' ? known.columns[k] : obs[n].kind === 'corner' ? known.corners[k] : obs[n].kind === 'mark' ? known.marks[k].p : known.walls[k] })), rms, unsure: !!rival && rival.cost - best.cost < 7, moved: Math.hypot(best.q[0], best.q[1]), turned: best.q[2], sdCam: Math.sqrt((S[0][0] + S[1][1]) / 2), sdHead: Math.sqrt(S[2][2]), sdH: Math.sqrt(S[3][3]) };
+  return { ...s, q: best.q, S, job, keep: { obs, picks: best.picks, known }, used, seen: obs.length, pairs: [...best.picks].map(([n, k]) => ({ ...obs[n], to: obs[n].kind === 'column' ? known.columns[k] : obs[n].kind === 'corner' ? known.corners[k] : obs[n].kind === 'mark' ? known.marks[k].p : obs[n].kind === 'rail' ? known.rails[k].line : known.walls[k] })), rms, unsure: !!rival && rival.cost - best.cost < 7, moved: Math.hypot(best.q[0], best.q[1]), turned: best.q[2], sdCam: Math.sqrt((S[0][0] + S[1][1]) / 2), sdHead: Math.sqrt(S[2][2]), sdH: Math.sqrt(S[3][3]) };
 }
 
 /* Every photo and every real thing worked out together, so each spot is corrected by all the others.
@@ -150,7 +151,7 @@ export function settleAll(Ls, things) {
 
 // Follow a photo point until it meets the first surface: a wall of the room, or the ceiling
 function meet(s, room, i, uv, below = 0) {
-  const d = rayOf(s.views[i], uv), n = Math.hypot(d[0], d[1]) || 1e-9, H = s.H - below; let t = d[2] > 0 ? H / d[2] : Infinity, on = 'ceiling';
+  const d = rayOf(s.views[i], uv), n = Math.hypot(d[0], d[1]) || 1e-9, H = s.H - below; let t = d[2] * H > 0 ? H / d[2] : Infinity, on = 'ceiling'; // above a ceiling the pipe is below the camera, and H is negative
   if (room) for (const [k, v, wall] of [[0, room.x0, 'left wall'], [0, room.x1, 'right wall'], [1, room.y0, 'bottom wall'], [1, room.y1, 'top wall']]) { const u = (v - s.cam[k]) / d[k]; if (u > 0 && u < t) { t = u; on = wall; } }
   if (!isFinite(t)) return null;
   return { x: s.cam[0] + d[0] * t, y: s.cam[1] + d[1] * t, z: d[2] * t, on, away: n * t, up: Math.atan2(d[2], n) / RAD };

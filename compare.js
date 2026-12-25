@@ -3,14 +3,14 @@
 // Claude also says roughly where each thing is. suggest.js then measures it better, from where the sight lines meet.
 import { layerOf } from './layers.js';
 import { keysOf, shotOf, aimed, faced, setOf } from './camera.js';
-import { roomOf, heightAt, showFeet, doubtful } from './suggest.js';
+import { roomOf, heightAt, showFeet, doubtful, isAbove, placesSoFar, looseDrops, sameRuns } from './suggest.js';
 import { upright, nameFor, namesOf } from './find.js';
 import { areaAround, planPicture, wordsNear, jpeg } from './planpic.js';
 
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, PINK = '#ff3d97', letter = i => (i > 25 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + i % 26);
 const nice = what => { const [l, t] = what.split('.'); return layerOf(l)?.types.find(x => x.id === t)?.name || what; }, kindOf = what => { const [l, t] = what.split('.'); return layerOf(l)?.types.find(x => x.id === t)?.kind; };
 export const readKeys = s => keysOf(s).filter(k => s.found?.[k]);
-export const signature = job => 'list1;' + job.spots.filter(s => readKeys(s).length).map(s => s.id + ':' + readKeys(s).map(k => k + ['items', 'runs', 'areas'].map(c => (s.found[k][c] || []).filter(i => !i.late).length).join('.')).join(',')).join(';');
+export const signature = job => 'list2;' + job.spots.filter(s => readKeys(s).length).map(s => s.id + ':' + readKeys(s).map(k => k + ['items', 'runs', 'areas'].map(c => (s.found[k][c] || []).filter(i => !i.late).length).join('.')).join(',')).join(';');
 export const comparable = job => { const n = job.spots.map(s => readKeys(s).length); return n.reduce((a, b) => a + b, 0) > 1 || job.spots.some((s, i) => n[i] && !faced(s)); };
 
 // ---------- pictures ----------
@@ -41,45 +41,46 @@ Positions, as the person tapped them. They can be off by a few feet:
 ${spots.map(s => `${s.n}: ${on(s.x, s.y)}. Ceiling or deck ${showFeet(heightAt(job, s))} above the floor.`).join('\n')}
 ${said ? `The person says: ${said}\n` : ''}
 Photos, and what was found in them:
-${photos.map(p => { const f = p.s.found[p.k]; return `${p.name}: ${angle(p)}.${f.scene ? ' ' + f.scene.slice(0, 200) : ''}${SETS.map(([c, set]) => (f[set] || []).map((it, n) => it.late ? '' : ` ${p.name}-${c}${n + 1} ${nice(it.what)}${short(it.why, 60)}.`).join('')).join('')}`; }).join('\n')}
-${list.length ? `\nThe list so far, from earlier photos of this building. When something here is already on it, give that "id":\n${list.map(e => `${e.id} ${nice(e.what)}${e.at ? ` at ${e.kind === 'symbol' ? on(...e.at) : e.at.map(p => on(...p)).join(' to ')}` : ''}${short(e.note, 60)}`).join('\n')}\n` : ''}${noted.length ? `\nAlready written down, so do not say it again under "differs" or "notes":\n${noted.map(s => '- ' + s).join('\n')}\n` : ''}
+${photos.map(p => { const f = p.s.found[p.k]; return `${p.name}${isAbove(p.s, p.k) ? ', taken above the ceiling' : ''}: ${angle(p)}.${f.scene ? ' ' + f.scene.slice(0, 200) : ''}${SETS.map(([c, set]) => (f[set] || []).map((it, n) => it.late ? '' : ` ${p.name}-${c}${n + 1} ${nice(it.what)}${short(it.why, 60)}.`).join('')).join('')}`; }).join('\n')}
+${list.length ? `\nThe list so far, from earlier photos of this building. These are drawn on the plan in blue with their numbers. When something here is already on it, give that "id". Rings from earlier photos cannot be named here, so use the numbers, in "serves" too:\n${list.map(e => `${e.id} ${nice(e.what)}${e.at ? ` at ${e.kind === 'symbol' ? on(...e.at) : e.at.map(p => on(...p)).join(' to ')}` : ''}${short(e.note, 60)}`).join('\n')}\n` : ''}${noted.length ? `\nAlready written down, so do not say it again under "differs" or "notes":\n${noted.map(s => '- ' + s).join('\n')}\n` : ''}
 Work like this:
 1. For each photo, work out where it was taken from and which way it faces. Use what shows in more than one photo, or both in a photo and on the plan: corners, doors, windows, columns, lights, signs, equipment.
 2. Start the list with the photo that shows the most. Then go through the other photos one at a time. For every ring, first look for it among the things already on your list. It is most likely there already, seen from another side.
 3. Two rings are different things only when one photo shows both, or when what is around them is clearly different: another wall, another door, another light. A thing that looks larger, smaller, darker, less sharp or turned is not a different thing. If you cannot tell, make it one entry and say in its note that it may be two.
 4. Place each thing on the plan. When the ceiling has tiles or panels, use them as a ruler: they are usually 2 ft wide and 2 or 4 ft long, so count them from a wall you can find on the plan. Otherwise measure from things whose place you know.
-5. Before you answer, count again: for each kind of thing, how many real ones can you point to?
+5. Pipe above a ceiling: work it out from the sprinklers. A drop goes straight down, so a drop seen from above and the sprinkler seen from below it are the same place: put the drop's ring in that sprinkler's "seen". Match as many drops as you can, because the app uses them to measure the pipe. A branch line runs over the sprinklers it feeds, or reaches one to the side with a short arm. Judge where a main runs from how far it is from the nearest drops. A drop from a larger main that feeds this pipe is a thing of its own. List each main and each branch line once, even where a duct or a board hides part of it.
+6. Before you answer, count again: for each kind of thing, how many real ones can you point to? Does every sprinkler have a branch line, where the pipe could be seen?
 
 Reply with only one JSON object with these keys, in this order:
-"photos": one entry per photo: {"photo": name, "faces": degrees on the plan for the middle of the photo, "tilt": degrees the camera points above level, "sure": 0 to 100}
-"list": every real thing, once. Each {${list.length ? '"id": only when it is already on the list so far, ' : ''}"what": a name from the list below, "seen": every ring or trace that shows it, like ["1A-1", "1B-2", "2A-1"], "at": its place on the plan. For a single thing [feet right, feet down]. For a long thing the points along it, like [[2, 5], [18, 5]]. For a large thing two opposite corners. "within": how many feet that place could be off, "sure": 0 to 100 that it is real and named right, "reads": any size or words you can read on it, else "", "note": a few words when there is something worth knowing, such as "painted", "missing its trim ring" or "may be two", else ""}
+"photos": one entry per photo: {"photo": name, "faces": degrees on the plan for the middle of the photo, "tilt": degrees the camera points above level, "from": "above" if it was taken above a ceiling, else "below", "sure": 0 to 100}
+"list": every real thing, once. Each {${list.length ? '"id": only when it is already on the list so far, ' : ''}"what": a name from the list below, "seen": every ring or trace that shows it, like ["1A-1", "1B-2", "2A-1"], "at": its place on the plan. For a single thing [feet right, feet down]. For a long thing the points along it, like [[2, 5], [18, 5]]. For a large thing two opposite corners. For a long thing also "solid": true or false for each stretch between two of its points: true where a photo shows it, false where you worked it out. For sprinkler pipe also "serves": one ring for each sprinkler a branch line feeds, or one trace for each branch line a main feeds, even though those rings are used elsewhere too, and "arms": the ones of those sprinklers that sit to the side of the line and are reached by a short arm. "within": how many feet that place could be off, "sure": 0 to 100 that it is real and named right, "reads": any size or words you can read on it, else "", "note": a few words when there is something worth knowing, such as "corroded", "painted", "missing its trim ring" or "may be two", else ""}
 "not_real": rings and traces that should not be on the list: {"ring", "what": what it really is, "why": a few words}
 "missed": at most 8 things on or near the ceiling that matter and have no ring: {"what", "picture", "point": [x, y] in pixels in that picture, "at": its place on the plan, "within", "on": "ceiling" | "wall" | "hanging", "sure", "why"}. Leave out security cameras, speakers, motion sensors and exit signs.
 "differs": at most 8 short sentences on where the photos and the plan do not agree, such as something drawn on the plan that is not there, or something there that is not drawn. Only what you can point to in both
 "notes": at most 10 short things a designer would want to know that are not on the plan, each naming its photo: tags, gauge readings, labels and sizes you can read, damage, missing parts, and what was hidden from view
 "summary": two to four plain sentences on the layout as a whole
 
-Every ring and trace must be used exactly once, in "list" or in "not_real". Two rings in one photo are never the same thing. Use [] for a list with nothing in it, and never guess to fill one.
+Every ring and trace must be used exactly once in a "seen" or in "not_real". Two rings in one photo are never the same thing. Use [] for a list with nothing in it, and never guess to fill one.
 
 Names for "what":
 ${namesOf()}`;
 };
 
-const num = v => typeof v === 'number' && isFinite(v), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), photoOf = key => key.split('.').slice(0, 2).join('.');
+const arrOf = v => Array.isArray(v) ? v.slice(0, 60) : [], num = v => typeof v === 'number' && isFinite(v), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), photoOf = key => key.split('.').slice(0, 2).join('.');
 // Check the answer, and turn ring names into the app's own keys and feet on the grid into places on the sheet
-export function tidyList(a, photos, sheets, { first = 2, area, scale, sheet }) { // first: the number of the first picture with photos
+export function tidyList(a, photos, sheets, { first = 2, area, scale, sheet, list = [] }) { // first: the number of the first picture with photos. list: what is on it already
   const byName = new Map(photos.map(p => [p.name.toLowerCase(), p])), arr = k => Array.isArray(a?.[k]) ? a[k].slice(0, 400) : [], text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '', used = new Set();
   const find = r => { const m = /^\s*(\d+[a-z]+)\s*-\s*([ra]?)\s*(\d+)\s*$/i.exec(String(r ?? '')), p = m && byName.get(m[1].toLowerCase()), [c, set, kind] = (m && SETS.find(s => s[0] === m[2].toLowerCase())) || [], it = p?.s.found[p.k][set]?.[m[3] - 1]; return it && !it.late ? { key: `${p.s.id}.${p.k}.${c || 'i'}${m[3] - 1}`, it, kind } : null; };
   const spot = v => { if (!Array.isArray(v) || !num(v[0]) || !num(v[1])) return null; const p = [area.x + v[0] * scale, area.y + v[1] * scale]; return p[0] < -20 || p[1] < -20 || p[0] > sheet.W + 20 || p[1] > sheet.H + 20 ? null : p; };
   const place = (v, kind) => { if (kind === 'symbol') return spot(Array.isArray(v?.[0]) ? v[0] : v); const pts = (Array.isArray(v) ? v : []).map(spot).filter(Boolean).slice(0, 12); return pts.length > 1 ? kind === 'area' ? [pts[0], pts.at(-1)] : pts : null; };
-  const out = { summary: text(a?.summary, 900), differs: arr('differs').map(v => text(v, 240)).filter(Boolean).slice(0, 8), notes: arr('notes').map(v => text(v, 240)).filter(Boolean).slice(0, 10), photos: {}, list: [], wrong: {}, left: [], missed: [] };
-  for (const o of arr('photos')) { const p = byName.get(String(o?.photo ?? '').toLowerCase()); if (p && num(o.faces)) out.photos[p.s.id + '.' + p.k] = { faces: ((o.faces % 360) + 360) % 360, tilt: num(o.tilt) ? clamp(o.tilt, -60, 90) : undefined, sure: num(o.sure) ? clamp(o.sure, 0, 100) : 50 }; }
+  const out = { summary: text(a?.summary, 900), differs: arr('differs').map(v => text(v, 240)).filter(Boolean).slice(0, 8), notes: arr('notes').map(v => text(v, 240)).filter(Boolean).slice(0, 10), photos: {}, from: {}, list: [], wrong: {}, left: [], missed: [] };
+  for (const o of arr('photos')) { const p = byName.get(String(o?.photo ?? '').toLowerCase()); if (p && ['above', 'below'].includes(o.from)) out.from[p.s.id + '.' + p.k] = o.from === 'above'; if (p && num(o.faces)) out.photos[p.s.id + '.' + p.k] = { faces: ((o.faces % 360) + 360) % 360, tilt: num(o.tilt) ? clamp(o.tilt, -60, 90) : undefined, sure: num(o.sure) ? clamp(o.sure, 0, 100) : 50 }; }
   for (const o of arr('list')) {
     const rings = (Array.isArray(o?.seen) ? o.seen : []).map(find).filter(f => f && !used.has(f.key)); if (!rings.length) continue; const n = Object.fromEntries(SETS.map(([, , k]) => [k, rings.filter(f => f.kind === k).length])), named = kindOf(String(o.what)), kind = n[named] ? named : Object.keys(n).reduce((x, y) => n[y] > n[x] ? y : x);
     const mine = [], apart = []; for (const f of rings) { used.add(f.key); if (f.kind !== kind) continue; // the same thing found once as a point and once as a shape
       const twin = kind === 'symbol' && mine.find(m => photoOf(m.key) === photoOf(f.key)); if (!twin) mine.push(f); else if (Math.hypot(twin.it.uv[0] - f.it.uv[0], twin.it.uv[1] - f.it.uv[1]) > .05) apart.push(f); } // two rings in one photo are two things, unless they sit on top of each other
     const lead = mine.reduce((x, y) => y.it.sure > x.it.sure ? y : x), entry = (what, list, more) => out.list.push({ what, kind, keys: list.map(f => f.key), ...more });
-    entry((KIND_OK(o.what, kind) && o.what) || lead.it.what, mine, { ...(o.id && { id: text(String(o.id), 8) }), at: place(o.at, kind), within: clamp(num(o.within) ? o.within : 4, 1, 20), sure: num(o.sure) ? clamp(o.sure, 0, 100) : 60, reads: text(o.reads, 60), note: text(o.note, 140) });
+    entry((KIND_OK(o.what, kind) && o.what) || lead.it.what, mine, { ...(o.id && { id: text(String(o.id), 8) }), at: place(o.at, kind), within: clamp(num(o.within) ? o.within : 4, 1, 20), sure: num(o.sure) ? clamp(o.sure, 0, 100) : 60, reads: text(o.reads, 60), note: text(o.note, 140), ...(kind === 'line' && { solid: arrOf(o.solid).map(v => v !== false), ...Object.fromEntries(['serves', 'arms'].map(n => [n, [...new Set(arrOf(o[n]).map(r => find(r)?.key || list.find(e => e.id === String(r).trim())?.keys[0]).filter(Boolean))]])) }) });
     for (const f of apart) entry(f.it.what, [f], { at: null, within: 8, sure: 40, reads: '', note: '', doubt: 'Claude first took it for the same thing as another one in the same photo.' });
   }
   for (const o of arr('not_real')) { const f = find(o?.ring); if (f && !used.has(f.key)) { used.add(f.key); out.wrong[f.key] = `${text(o.what, 60) || 'Not a real item'}${o.why ? ': ' + text(o.why, 110) : ''}`; } }
@@ -101,24 +102,26 @@ export function addTo(list, entries) {
 }
 export function join(a, b, note = '') { // b becomes part of a. One ring for each photo
   for (const k of b.keys) if (!a.keys.includes(k) && (a.kind !== 'symbol' || !a.keys.some(o => photoOf(o) === photoOf(k)))) a.keys.push(k);
-  if (b.at && (!a.at || b.within < a.within)) { a.at = b.at; a.within = b.within; } a.sure = Math.max(a.sure, b.sure); a.reads ||= b.reads; a.note = [...new Set([a.note, b.note, note].filter(Boolean))].join('. ').slice(0, 220); if (a.doubt && !b.doubt) delete a.doubt;
+  for (const n of ['serves', 'arms']) if (b[n]) a[n] = [...new Set([...(a[n] || []), ...b[n]])]; if (b.at && (!a.at || b.within < a.within)) { a.at = b.at; a.within = b.within; if (b.solid) a.solid = b.solid; } a.sure = Math.max(a.sure, b.sure); a.reads ||= b.reads; a.note = [...new Set([a.note, b.note, note].filter(Boolean))].join('. ').slice(0, 220); if (a.doubt && !b.doubt) delete a.doubt;
 }
 
 export async function compare(ai, job, get, say, signal, said, { page, lines }) {
-  const result = { of: signature(job), summary: '', differs: [], notes: [], photos: {}, list: [], wrong: {}, apart: [] }, left = [], all = job.spots.flatMap(s => { for (const k of readKeys(s)) s.found[k].items = s.found[k].items.filter(i => !i.late); return readKeys(s).map(k => ({ s, k, name: s.n + letter(keysOf(s).indexOf(k)) })); });
+  const result = { of: signature(job), summary: '', differs: [], notes: [], photos: {}, list: [], wrong: {}, apart: [] }, left = [], all = job.spots.flatMap(s => { for (const k of readKeys(s)) s.found[k].items = s.found[k].items.filter(i => !i.late); return readKeys(s).map(k => ({ s, k, name: s.n + letter(keysOf(s).indexOf(k)) })); }).sort((a, b) => isAbove(a.s, a.k) - isAbove(b.s, b.k)); // photos from above a ceiling come last, when the sprinklers under it are on the list
   // Twelve or so photos at a time, so each is large enough to see what is around things. The last two are shown again with the next ones, and the list goes along.
   const room = Math.max(1, ai.most - 2) * 2, batches = []; for (let i = 0; i < all.length;) { const back = batches.length && room > 4 ? 2 : 0; batches.push(all.slice(i - back, i + room - back)); i += room - back; }
   for (const [b, photos] of batches.entries()) {
     const spots = [...new Set(photos.map(p => p.s))]; say(`${many(photos.length, 'photo')} side by side${batches.length > 1 ? `, part ${b + 1} of ${batches.length}` : ''}`);
     const area = areaAround(job, spots), whole = ai.most > 4 && area.w * area.h < job.sheet.W * job.sheet.H * .45, slots = Math.max(1, ai.most - (whole ? 2 : 1)), per = photos.length <= slots ? 1 : photos.length <= slots * 2 ? 2 : 4, tall = photos.filter(p => { const q = shotOf(p.s, p.k); return ((q.turn90 || 0) % 180 ? q.w > q.h : q.h > q.w); }).length * 2 >= photos.length, sheets = [];
     for (let i = 0; i < photos.length; i += per) { sheets.push(await drawSheet(photos.slice(i, i + per), per, get, tall)); if (signal.aborted) throw { code: 'cancelled' }; }
-    const ways = spots.filter(faced).map(s => ({ s, dir: s.dir })), images = [(await planPicture(page, job, area, spots, { ways, grid: true })).blob]; if (whole) images.push((await planPicture(page, job, { x: 0, y: 0, w: job.sheet.W, h: job.sheet.H }, spots)).blob); for (const s of sheets) images.push(await jpeg(s.c));
-    const near = result.list.filter(e => { const p = e.at && (e.kind === 'symbol' ? e.at : e.at[0]); return !p || p[0] > area.x - 20 * job.scale && p[0] < area.x + area.w + 20 * job.scale && p[1] > area.y - 20 * job.scale && p[1] < area.y + area.h + 20 * job.scale; });
-    const t = tidyList(await ai.ask(listPrompt({ job, spots, photos, sheets, area, said, words: wordsNear(lines, job, spots, 34, 60), whole, list: near, noted: [...result.differs, ...result.notes] }), images, signal), photos, sheets, { first: whole ? 3 : 2, area, scale: job.scale, sheet: job.sheet });
+    const places = b ? placesSoFar({ ...job, cross: { ...result, list: result.list } }) : new Map(); for (const e of result.list) if (e.kind === 'symbol' && places.has(e)) e.now = places.get(e);
+    const near = result.list.map(e => e.now ? { ...e, at: e.now } : e).filter(e => { const p = e.at && (e.kind === 'symbol' ? e.at : e.at[0]); return !p || p[0] > area.x - 20 * job.scale && p[0] < area.x + area.w + 20 * job.scale && p[1] > area.y - 20 * job.scale && p[1] < area.y + area.h + 20 * job.scale; });
+    const drawn = near.filter(e => e.at).map(e => e.kind === 'symbol' ? { x: e.at[0], y: e.at[1], id: e.id } : { pts: e.at, id: e.id }), ways = spots.filter(faced).map(s => ({ s, dir: s.dir })), images = [(await planPicture(page, job, area, spots, { ways, grid: true, marks: drawn })).blob]; if (whole) images.push((await planPicture(page, job, { x: 0, y: 0, w: job.sheet.W, h: job.sheet.H }, spots)).blob); for (const s of sheets) images.push(await jpeg(s.c));
+    const t = tidyList(await ai.ask(listPrompt({ job, spots, photos, sheets, area, said, words: wordsNear(lines, job, spots, 34, 60), whole, list: near, noted: [...result.differs, ...result.notes] }), images, signal), photos, sheets, { first: whole ? 3 : 2, area, scale: job.scale, sheet: job.sheet, list: result.list });
+    for (const p of photos) { const v = t.from[p.s.id + '.' + p.k], f = p.s.found[p.k]; if (v === true) f.above = true; else if (v === false) delete f.above; } // side by side it is clearer which photos were taken above the ceiling
     Object.assign(result.photos, t.photos); Object.assign(result.wrong, t.wrong); for (const k of ['differs', 'notes']) result[k] = [...result[k], ...t[k].filter(s => !result[k].some(o => plainly(o) === plainly(s)))]; result.summary += (result.summary ? ' ' : '') + t.summary; addTo(result.list, t.list); left.push(...t.left);
     for (const m of t.missed) { const items = m.p.s.found[m.p.k].items; items.push(m.item); addTo(result.list, [{ ...m.entry, keys: [`${m.p.s.id}.${m.p.k}.i${items.length - 1}`] }]); }
   }
-  const on = new Set(result.list.flatMap(e => e.keys)); for (const k of Object.keys(result.wrong)) if (on.has(k)) delete result.wrong[k]; result.left = [...new Set(left)].filter(k => !on.has(k) && !result.wrong[k]); return result;
+  for (const e of result.list) delete e.now; const on = new Set(result.list.flatMap(e => e.keys)); for (const k of Object.keys(result.wrong)) if (on.has(k)) delete result.wrong[k]; result.left = [...new Set(left)].filter(k => !on.has(k) && !result.wrong[k]); return result;
 }
 
 // ---------- one thing or two? ----------
@@ -148,7 +151,8 @@ export async function settleDoubts(ai, job, get, say, signal, { page }) {
 // Sightings that were just split off one at a time can still be one thing between them
 export function tidyUp(job) {
   const c = job.cross, entry = key => c.list.find(e => e.keys.includes(key)); for (let n = 0; n < 30; n++) { const q = doubtful(job).find(q => q.sort === 'twins' && (q.far < 1.2 || q.far < 3 && (entry(q.a)?.split || entry(q.b)?.split))); if (!q) break; const [A, B] = [entry(q.a), entry(q.b)].sort((x, y) => !!x.split - !!y.split), sure = q.far < 1.2; join(A, B, sure ? '' : 'May be two'); c.list.splice(c.list.indexOf(B), 1); }
-  for (const e of c.list) delete e.split; return c;
+  for (const e of c.list) delete e.split; for (const [h, d] of looseDrops(job)) { join(h, { ...d, at: null }); c.list.splice(c.list.indexOf(d), 1); }
+  for (let n = 0; n < 60; n++) { const pair = sameRuns(job)[0]; if (!pair) break; join(pair[0], pair[1]); c.list.splice(c.list.indexOf(pair[1]), 1); } return c;
 }
 // What each answer does to the list. When nobody can tell, it stays one item with a note: one mark to check on site beats a second one that is not there.
 export function applyAnswers(c, asks, answers) {
