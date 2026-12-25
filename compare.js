@@ -29,7 +29,7 @@ async function drawSheet(list, per, get, tall) {
 }
 
 // ---------- the question ----------
-export const listPrompt = ({ job, spots, photos, sheets, area, said = '', words = [], whole = false, list = [] }) => {
+export const listPrompt = ({ job, spots, photos, sheets, area, said = '', words = [], whole = false, list = [], noted = [] }) => {
   const ft = job.scale, on = (x, y) => `[${((x - area.x) / ft).toFixed(1)}, ${((y - area.y) / ft).toFixed(1)}]`, first = whole ? 3 : 2, short = (t, n) => t ? ` (${String(t).replace(/[()]/g, '').slice(0, n)})` : '';
   const angle = p => { const q = shotOf(p.s, p.k), one = photos.find(o => o.s === p.s && setOf(o.s, o.k) === setOf(p.s, p.k)); return !aimed(q) ? 'the phone gave no angles' : `the phone measured: camera ${Math.abs(Math.round(q.tilt))}° ${q.tilt < 0 ? 'below' : 'above'} level${one === p || Math.abs(q.turn - shotOf(one.s, one.k).turn) < 1 ? '' : `, turned ${Math.round(((q.turn - shotOf(one.s, one.k).turn) % 360 + 360) % 360)}° clockwise from photo ${one.name}`}`; };
   return `You are making the one list of what is overhead in a building, for a fire sprinkler designer's markup. A person stood at ${spots.length === 1 ? 'one position' : spots.length + ' positions'} and took photos in different directions. Each photo was already read on its own, so the same real thing has been found again in every photo that shows it. Your job is to sort that out: one entry for each real thing, however many photos show it.
@@ -42,7 +42,7 @@ ${spots.map(s => `${s.n}: ${on(s.x, s.y)}. Ceiling or deck ${showFeet(heightAt(j
 ${said ? `The person says: ${said}\n` : ''}
 Photos, and what was found in them:
 ${photos.map(p => { const f = p.s.found[p.k]; return `${p.name}: ${angle(p)}.${f.scene ? ' ' + f.scene.slice(0, 200) : ''}${SETS.map(([c, set]) => (f[set] || []).map((it, n) => it.late ? '' : ` ${p.name}-${c}${n + 1} ${nice(it.what)}${short(it.why, 60)}.`).join('')).join('')}`; }).join('\n')}
-${list.length ? `\nThe list so far, from earlier photos of this building. When something here is already on it, give that "id":\n${list.map(e => `${e.id} ${nice(e.what)}${e.at ? ` at ${e.kind === 'symbol' ? on(...e.at) : e.at.map(p => on(...p)).join(' to ')}` : ''}${short(e.note, 60)}`).join('\n')}\n` : ''}
+${list.length ? `\nThe list so far, from earlier photos of this building. When something here is already on it, give that "id":\n${list.map(e => `${e.id} ${nice(e.what)}${e.at ? ` at ${e.kind === 'symbol' ? on(...e.at) : e.at.map(p => on(...p)).join(' to ')}` : ''}${short(e.note, 60)}`).join('\n')}\n` : ''}${noted.length ? `\nAlready written down, so do not say it again under "differs" or "notes":\n${noted.map(s => '- ' + s).join('\n')}\n` : ''}
 Work like this:
 1. For each photo, work out where it was taken from and which way it faces. Use what shows in more than one photo, or both in a photo and on the plan: corners, doors, windows, columns, lights, signs, equipment.
 2. Start the list with the photo that shows the most. Then go through the other photos one at a time. For every ring, first look for it among the things already on your list. It is most likely there already, seen from another side.
@@ -90,7 +90,7 @@ export function tidyList(a, photos, sheets, { first = 2, area, scale, sheet }) {
   }
   return out;
 }
-const KIND_OK = (what, kind) => what !== 'structure.column' && kindOf(String(what)) === kind;
+const plainly = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), KIND_OK = (what, kind) => what !== 'structure.column' && kindOf(String(what)) === kind;
 
 // Adds entries to the list, joining the ones that are about the same thing
 export function addTo(list, entries) {
@@ -114,8 +114,8 @@ export async function compare(ai, job, get, say, signal, said, { page, lines }) 
     for (let i = 0; i < photos.length; i += per) { sheets.push(await drawSheet(photos.slice(i, i + per), per, get, tall)); if (signal.aborted) throw { code: 'cancelled' }; }
     const ways = spots.filter(faced).map(s => ({ s, dir: s.dir })), images = [(await planPicture(page, job, area, spots, { ways, grid: true })).blob]; if (whole) images.push((await planPicture(page, job, { x: 0, y: 0, w: job.sheet.W, h: job.sheet.H }, spots)).blob); for (const s of sheets) images.push(await jpeg(s.c));
     const near = result.list.filter(e => { const p = e.at && (e.kind === 'symbol' ? e.at : e.at[0]); return !p || p[0] > area.x - 20 * job.scale && p[0] < area.x + area.w + 20 * job.scale && p[1] > area.y - 20 * job.scale && p[1] < area.y + area.h + 20 * job.scale; });
-    const t = tidyList(await ai.ask(listPrompt({ job, spots, photos, sheets, area, said, words: wordsNear(lines, job, spots, 34, 60), whole, list: near }), images, signal), photos, sheets, { first: whole ? 3 : 2, area, scale: job.scale, sheet: job.sheet });
-    Object.assign(result.photos, t.photos); Object.assign(result.wrong, t.wrong); result.differs.push(...t.differs); result.notes.push(...t.notes); result.summary += (result.summary ? ' ' : '') + t.summary; addTo(result.list, t.list); left.push(...t.left);
+    const t = tidyList(await ai.ask(listPrompt({ job, spots, photos, sheets, area, said, words: wordsNear(lines, job, spots, 34, 60), whole, list: near, noted: [...result.differs, ...result.notes] }), images, signal), photos, sheets, { first: whole ? 3 : 2, area, scale: job.scale, sheet: job.sheet });
+    Object.assign(result.photos, t.photos); Object.assign(result.wrong, t.wrong); for (const k of ['differs', 'notes']) result[k] = [...result[k], ...t[k].filter(s => !result[k].some(o => plainly(o) === plainly(s)))]; result.summary += (result.summary ? ' ' : '') + t.summary; addTo(result.list, t.list); left.push(...t.left);
     for (const m of t.missed) { const items = m.p.s.found[m.p.k].items; items.push(m.item); addTo(result.list, [{ ...m.entry, keys: [`${m.p.s.id}.${m.p.k}.i${items.length - 1}`] }]); }
   }
   const on = new Set(result.list.flatMap(e => e.keys)); for (const k of Object.keys(result.wrong)) if (on.has(k)) delete result.wrong[k]; result.left = [...new Set(left)].filter(k => !on.has(k) && !result.wrong[k]); return result;
