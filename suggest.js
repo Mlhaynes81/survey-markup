@@ -36,7 +36,7 @@ function stationsOf(s) {
 const OVER = 4; // a person looking over a ceiling holds the phone about 4 ft above the pipe
 const turnOf = (s, k) => shotOf(s, k).turn ?? SHOTS[k]?.turn ?? 0;
 
-function lockStation(job, { s, keys, first, above }, marks = [], rails = []) {
+function lockStation(job, { s, keys, first, above }, marks = [], rails = [], loose = null) { // loose: { heads: [[x, y]], rings: [{ i, uv }] }, drops that still have to be matched to a sprinkler
   const ft = job.scale, r = above ? null : roomOf(job, s), H = above ? -OVER : heightAt(job, s) - EYE, told = k => job.cross?.photos?.[s.id + '.' + k] ?? (s.found?.[k]?.faces != null ? { faces: s.found[k].faces, sure: s.found[k].facesSure } : undefined); // from comparing the photos, or from the one photo and the plan
   // Which way: the person's arrow, or else what Claude read from comparing the photos, or else every direction is tried
   let head = s.dir, sdHead = 12, reach = 32, blind = false;
@@ -44,9 +44,9 @@ function lockStation(job, { s, keys, first, above }, marks = [], rails = []) {
   const photos = keys.map(k => {
     const p = shotOf(s, k), has = aimed(p), side = (p.turn90 || 0) % 180 !== 0, w = side ? p.h : p.w, h = side ? p.w : p.h, f = s.found?.[k] || {}, c = told(k);
     // photos are always shown to Claude upright, so only the leftover roll counts
-    return { w, h, f: focalOf(w, h, p.mm || 25.5), head: head + turnOf(s, k), tilt: has ? p.tilt : c?.tilt ?? (k[0] === 'x' ? 20 : 35), roll: has && p.roll != null ? p.roll - 90 * Math.round(p.roll / 90) : 0, guess: !has, sdTilt: c?.tilt != null ? 10 : 18, sdTurn: k[0] === 'x' ? 2 : 25, ...(above ? { corners: [], edges: [], columns: [] } : { corners: f.corners || [], edges: f.edges || [], columns: f.columns || [] }) };
+    return { w, h, f: focalOf(w, h, p.mm || 25.5), head: head + turnOf(s, k), tilt: has ? p.tilt : c?.tilt ?? (k[0] === 'x' ? 20 : 35), roll: has && p.roll != null ? p.roll - 90 * Math.round(p.roll / 90) : 0, guess: !has, sdTilt: c?.tilt != null ? 10 : 18, sdTurn: k[0] === 'x' ? 2 : 25, ...(above ? { corners: [], edges: [], columns: [], drops: (loose?.rings || []).filter(r => r.i === keys.indexOf(k)).map(r => r.uv) } : { corners: f.corners || [], edges: f.edges || [], columns: f.columns || [] }) };
   });
-  const L = lock({ cam: [s.x / ft, -s.y / ft], H, photos, marks, rails, reach, sdHead, room: r && { x0: r.x0 / ft, x1: r.x1 / ft, y0: -r.y1 / ft, y1: -r.y0 / ft }, columns: above ? [] : columnsNear(job, s).map(c => [c[0] / ft, -c[1] / ft]), sdF: keys.some(k => shotOf(s, k).mm) ? .03 : .08, sdH: above ? 2 : .45, ...(above && { sdCam: 2 }) });
+  const L = lock({ cam: [s.x / ft, -s.y / ft], H, photos, marks, rails, heads: loose?.heads || [], reach, sdHead, room: r && { x0: r.x0 / ft, x1: r.x1 / ft, y0: -r.y1 / ft, y1: -r.y0 / ft }, columns: above ? [] : columnsNear(job, s).map(c => [c[0] / ft, -c[1] / ft]), sdF: keys.some(k => shotOf(s, k).mm) ? .03 : .08, sdH: above ? 2 : .45, ...(above && { sdCam: 2 }) });
   L.keys = keys; L.tied = L.used.corner + L.used.edge + L.used.column; L.blind = blind && (L.tied + L.used.mark < 3 || L.unsure); return L;
 }
 
@@ -110,23 +110,28 @@ function solveList(job, stations, over) {
   }
   // Above the ceiling: a drop goes straight down to its sprinkler, so the sprinklers found from below say where these photos were taken from. Then the pipe itself can be measured.
   for (const st of over) {
-    const m = T.flatMap(t => t.x == null ? [] : t.high.filter(v => v.st === st && v.it.what.startsWith('sprinkler.')).map(v => ({ i: v.i, uv: v.uv, p: [t.x, t.y], drop: 0, sd: Math.max(.5, .7 * t.give), of: t }))); if (m.length) st.L = lockStation(job, st, m); st.tied = new Set(m.map(o => o.of)).size;
-    st.marks = m;
+    const m = T.flatMap(t => t.x == null ? [] : t.high.filter(v => v.st === st && v.it.what.startsWith('sprinkler.')).map(v => ({ i: v.i, uv: v.uv, p: [t.x, t.y], drop: 0, sd: Math.max(.5, .7 * t.give), of: t }))); const mine = new Set(m.map(o => o.of)), free = T.filter(t => t.x != null && t.sights.length && t.e.what === 'sprinkler.head' && !mine.has(t)), rings = T.flatMap(t => t.x == null && !t.sights.length && t.e.what === 'sprinkler.head' ? t.high.filter(v => v.st === st && v.it.what.startsWith('sprinkler.')).map(v => ({ i: v.i, uv: v.uv, t })) : []);
+    st.marks = m; st.loose = rings.length && rings.length + m.length > 1 && free.length ? { heads: free.map(t => [t.x, t.y]), rings } : null; if (m.length || st.loose) st.L = lockStation(job, st, m, [], st.loose);
+    // The drops fit the sprinklers below in only one way, so that also says which drop is which
+    st.fits = st.loose && !st.L.unsure ? st.L.pairs.filter(p => p.kind === 'head').map(p => ({ d: rings.find(r => r.uv === p.data).t, h: free[p.k] })) : []; st.tied = mine.size + new Set(st.fits.map(f => f.h)).size;
   }
   // A branch line with a row of sprinklers on it is in a known place, so where it runs through a photo corrects the photo once more
   if (over.length) { const rows = runsOf(job, [...stations, ...over], T).lines.filter(l => l.r && l.e.what === 'sprinkler.branch' && l.r.row.length && !l.r.arms.length); for (const st of over) {
-    const rails = rows.flatMap(({ vs, r }) => { const w = r.row.map(p => 1 / Math.max(.6, p.h.give) ** 2), W = w.reduce((a, b) => a + b, 0), off = r.row.reduce((s, p, i) => s + p.v * w[i], 0) / W, at = t => [r.u[0] * t + r.n[0] * off, r.u[1] * t + r.n[1] * off]; return vs.filter(v => v.st === st).map(v => ({ i: v.i, uv: [v.it.pts[0], v.it.pts.at(-1)], line: [at(-300), at(300)], sd: Math.max(r.row.length > 1 ? .5 : 1, 1 / Math.sqrt(W)) })); }); if (rails.length) { st.L = lockStation(job, st, st.marks, rails); st.tied += rails.length; }
+    const rails = rows.flatMap(({ vs, r }) => { const w = r.row.map(p => 1 / Math.max(.6, p.h.give) ** 2), W = w.reduce((a, b) => a + b, 0), off = r.row.reduce((s, p, i) => s + p.v * w[i], 0) / W, at = t => [r.u[0] * t + r.n[0] * off, r.u[1] * t + r.n[1] * off]; return vs.filter(v => v.st === st).map(v => ({ i: v.i, uv: [v.it.pts[0], v.it.pts.at(-1)], line: [at(-300), at(300)], sd: Math.max(r.row.length > 1 ? .5 : 1, 1 / Math.sqrt(W)) })); }); if (rails.length) { st.L = lockStation(job, st, st.marks, rails, st.loose); st.tied += rails.length; }
     if (st.tied) for (const t of T) if (t.x == null && !t.sights.length) for (const v of t.high) if (v.st === st && v.it.what.startsWith('sprinkler.')) { const p = place(st.L, v.i, v.uv, { room: null }), g = p && Math.max(p.give, 1); if (p && g < (t.flat?.give ?? 6)) t.flat = { x: p.x, y: p.y, give: g }; }
   } }
   return T;
 }
 // Where everything on the list is so far, on the sheet, for the next photos to be matched to
 export function placesSoFar(job) { const ft = job.scale, out = new Map(); for (const t of settle(job).T) { const p = t.x != null ? [t.x, t.y] : t.flat ? [t.flat.x, t.flat.y] : t.at; if (p) out.set(t.e, [p[0] * ft, -p[1] * ft]); } return out; }
-// A drop seen only from above has a sprinkler under it. When one that was found from below is close enough, they are the same: [[entry from below, entry from above]]
+// A sprinkler seen only from above, as a drop, is one that was found from below, when there is one close enough: [[entry from below, entry from above, how sure]].
+// Sprinklers go first. What Claude calls a drop is usually the feed from a larger main, so it only joins a sprinkler it is right on top of.
 export function looseDrops(job) {
-  const { T } = settle(job), photo = k => k.split('.').slice(0, 2).join('.'), heads = T.filter(t => t.sights.length && t.x != null && t.e.what === 'sprinkler.head'), pairs = [];
-  for (const d of T) if (!d.sights.length && d.high?.length && ['sprinkler.head', 'sprinkler.drop'].includes(d.e.what)) { const p = d.flat || d.at && { x: d.at[0], y: d.at[1], give: Math.max(2, d.e.within ?? 4) }; if (p) for (const h of heads) { const far = Math.hypot(p.x - h.x, p.y - h.y); if (far < Math.min(d.e.what === 'sprinkler.head' ? 6 : 3, 1.6 * Math.hypot(p.give, h.give, 1)) && !h.e.keys.some(k => d.e.keys.some(q => photo(q) === photo(k)))) pairs.push([far, h.e, d.e]); } }
-  const used = new Set(), out = []; for (const [, h, d] of pairs.sort((a, b) => a[0] - b[0])) if (!used.has(d) && !used.has(h)) { used.add(d); used.add(h); out.push([h, d]); } return out;
+  const { T } = settle(job), photo = k => k.split('.').slice(0, 2).join('.'), heads = T.filter(t => t.sights.length && t.x != null && t.e.what === 'sprinkler.head'), loose = T.filter(t => !t.sights.length && t.high?.length && ['sprinkler.head', 'sprinkler.drop'].includes(t.e.what)).map(d => ({ d, p: d.flat || d.at && { x: d.at[0], y: d.at[1], give: Math.max(2, d.e.within ?? 4) } })).filter(o => o.p), used = new Set(), out = [], shots = new Map(heads.map(h => [h, new Set(h.e.keys.map(photo))]));
+  const pass = (list, reach, sure) => { const pairs = []; for (const { d, p } of list) if (!used.has(d)) for (const h of heads) { const far = Math.hypot(p.x - h.x, p.y - h.y); if (far < reach(p, h) && !d.e.keys.some(k => shots.get(h).has(photo(k)))) pairs.push([far, h, d]); } for (const [, h, d] of pairs.sort((a, b) => a[0] - b[0])) { if (used.has(d) || d.e.keys.some(k => shots.get(h).has(photo(k)))) continue; used.add(d); d.e.keys.forEach(k => shots.get(h).add(photo(k))); out.push([h.e, d.e, sure]); } };
+  // First by how the drops in the photos line up with the sprinklers below, then by where Claude judged them to be
+  const votes = new Map(); for (const st of kept.over) for (const f of st.fits || []) { const v = votes.get(f.d) || votes.set(f.d, new Map()).get(f.d); v.set(f.h, (v.get(f.h) || 0) + 1); } for (const [d, v] of votes) { const [h, n] = [...v].sort((a, b) => b[1] - a[1])[0]; if (n * 2 <= [...v.values()].reduce((a, b) => a + b, 0) || d.e.keys.some(k => shots.get(h)?.has(photo(k)))) continue; used.add(d); d.e.keys.forEach(k => shots.get(h).add(photo(k))); out.push([h.e, d.e, true]); }
+  const own = loose.filter(o => o.d.e.what === 'sprinkler.head'); pass(own, (p, h) => Math.min(4.5, 1.6 * Math.hypot(p.give, h.give, 1)), true); pass(own, () => 6, false); pass(loose.filter(o => o.d.e.what === 'sprinkler.drop'), () => 1.5, true); return out;
 }
 // Pairs that Claude should look at once more: two entries of one kind that could be the same thing, a sighting that does not fit its entry, and rings that were left off the list
 export function doubtful(job) {
@@ -151,12 +156,12 @@ function runsOf(job, every, T) {
   }
   return { lines, tracesOf, onto, toFeet };
 }
-// The same pipe can be listed twice when a survey is sorted in parts. A sprinkler hangs from one branch line, so two lines that feed the same one are one line. So are two that lie on top of each other or follow on.
+// The same pipe can be listed twice when a survey is sorted in parts. A sprinkler hangs from one branch line, so two lines that feed the same one are one line. So are two that lie on top of each other or follow on. Lines that feed different sprinklers can be only a few feet apart.
 export function sameRuns(job) {
   const { stations, over, T } = settle(job), { lines } = runsOf(job, [...stations, ...over], T), c = job.cross, photos = e => new Set(e.keys.map(k => k.split('.').slice(0, 2).join('.'))), of = k => c.list.find(e => e.keys.includes(k)), out = [];
   for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
     const A = lines[i], B = lines[j]; if (A.e.what !== B.e.what) continue; const fedA = (A.e.serves || []).map(of).filter(Boolean), fed = (B.e.serves || []).map(of).some(e => e && fedA.includes(e)), pa = photos(A.e), both = [...photos(B.e)].some(p => pa.has(p));
-    let near = false; if (A.r && B.r && Math.abs(A.r.u[0] * B.r.u[1] - A.r.u[1] * B.r.u[0]) < .2) { const q = B.r.at((B.r.lo + B.r.hi) / 2), off = Math.abs(q[0] * A.r.n[0] + q[1] * A.r.n[1] - A.r.off), s = [B.r.at(B.r.lo), B.r.at(B.r.hi)].map(p => p[0] * A.r.u[0] + p[1] * A.r.u[1]).sort((x, y) => x - y), gap = Math.max(s[0] - A.r.hi, A.r.lo - s[1]); near = off < Math.min(3, Math.max(1.5, .8 * (A.r.give + B.r.give))) && gap < 6; } if (A.r && B.r && fed && !near) { const q = B.r.at((B.r.lo + B.r.hi) / 2), off = Math.abs(q[0] * A.r.n[0] + q[1] * A.r.n[1] - A.r.off); near = off < 6 && Math.abs(A.r.u[0] * B.r.u[1] - A.r.u[1] * B.r.u[0]) < .35; }
+    let near = false; if (A.r && B.r && Math.abs(A.r.u[0] * B.r.u[1] - A.r.u[1] * B.r.u[0]) < .2) { const q = B.r.at((B.r.lo + B.r.hi) / 2), off = Math.abs(q[0] * A.r.n[0] + q[1] * A.r.n[1] - A.r.off), s = [B.r.at(B.r.lo), B.r.at(B.r.hi)].map(p => p[0] * A.r.u[0] + p[1] * A.r.u[1]).sort((x, y) => x - y), gap = Math.max(s[0] - A.r.hi, A.r.lo - s[1]); const apart = fedA.length && (B.e.serves || []).map(of).filter(Boolean).length && !fed; near = off < (apart ? 1 : Math.min(2, Math.max(1.2, .6 * (A.r.give + B.r.give)))) && gap < 6; } if (A.r && B.r && fed && !near) { const q = B.r.at((B.r.lo + B.r.hi) / 2), off = Math.abs(q[0] * A.r.n[0] + q[1] * A.r.n[1] - A.r.off); near = off < 6 && Math.abs(A.r.u[0] * B.r.u[1] - A.r.u[1] * B.r.u[0]) < .35; }
     if (near && !(both && !fed)) out.push([A.e, B.e]);
   } return out;
 }

@@ -105,10 +105,14 @@ export function join(a, b, note = '') { // b becomes part of a. One ring for eac
   for (const n of ['serves', 'arms']) if (b[n]) a[n] = [...new Set([...(a[n] || []), ...b[n]])]; if (b.at && (!a.at || b.within < a.within)) { a.at = b.at; a.within = b.within; if (b.solid) a.solid = b.solid; } a.sure = Math.max(a.sure, b.sure); a.reads ||= b.reads; a.note = [...new Set([a.note, b.note, note].filter(Boolean))].join('. ').slice(0, 220); if (a.doubt && !b.doubt) delete a.doubt;
 }
 
+// Even parts of at most room, each starting with the last two of the one before
+export function inParts(list, room) { const back = room > 4 ? 2 : 0; if (list.length <= room) return list.length ? [list] : []; const n = Math.ceil((list.length - back) / (room - back)), size = Math.ceil((list.length + back * (n - 1)) / n), out = []; for (let i = 0; i < list.length - back; i += size - back) out.push(list.slice(i, i + size)); return out; }
+
 export async function compare(ai, job, get, say, signal, said, { page, lines }) {
   const result = { of: signature(job), summary: '', differs: [], notes: [], photos: {}, list: [], wrong: {}, apart: [] }, left = [], all = job.spots.flatMap(s => { for (const k of readKeys(s)) s.found[k].items = s.found[k].items.filter(i => !i.late); return readKeys(s).map(k => ({ s, k, name: s.n + letter(keysOf(s).indexOf(k)) })); }).sort((a, b) => isAbove(a.s, a.k) - isAbove(b.s, b.k)); // photos from above a ceiling come last, when the sprinklers under it are on the list
   // Twelve or so photos at a time, so each is large enough to see what is around things. The last two are shown again with the next ones, and the list goes along.
-  const room = Math.max(1, ai.most - 2) * 2, batches = []; for (let i = 0; i < all.length;) { const back = batches.length && room > 4 ? 2 : 0; batches.push(all.slice(i - back, i + room - back)); i += room - back; }
+  // The photos from above a ceiling stay together, so all the pipe can be followed at once.
+  const room = Math.max(1, ai.most - 2) * 2, high = all.filter(p => isAbove(p.s, p.k)), batches = all.length <= room ? [all] : [...inParts(all.filter(p => !high.includes(p)), room), ...inParts(high, room)];
   for (const [b, photos] of batches.entries()) {
     const spots = [...new Set(photos.map(p => p.s))]; say(`${many(photos.length, 'photo')} side by side${batches.length > 1 ? `, part ${b + 1} of ${batches.length}` : ''}`);
     const area = areaAround(job, spots), whole = ai.most > 4 && area.w * area.h < job.sheet.W * job.sheet.H * .45, slots = Math.max(1, ai.most - (whole ? 2 : 1)), per = photos.length <= slots ? 1 : photos.length <= slots * 2 ? 2 : 4, tall = photos.filter(p => { const q = shotOf(p.s, p.k); return ((q.turn90 || 0) % 180 ? q.w > q.h : q.h > q.w); }).length * 2 >= photos.length, sheets = [];
@@ -151,7 +155,7 @@ export async function settleDoubts(ai, job, get, say, signal, { page }) {
 // Sightings that were just split off one at a time can still be one thing between them
 export function tidyUp(job) {
   const c = job.cross, entry = key => c.list.find(e => e.keys.includes(key)); for (let n = 0; n < 30; n++) { const q = doubtful(job).find(q => q.sort === 'twins' && (q.far < 1.2 || q.far < 3 && (entry(q.a)?.split || entry(q.b)?.split))); if (!q) break; const [A, B] = [entry(q.a), entry(q.b)].sort((x, y) => !!x.split - !!y.split), sure = q.far < 1.2; join(A, B, sure ? '' : 'May be two'); c.list.splice(c.list.indexOf(B), 1); }
-  for (const e of c.list) delete e.split; for (const [h, d] of looseDrops(job)) { join(h, { ...d, at: null }); c.list.splice(c.list.indexOf(d), 1); }
+  for (const e of c.list) delete e.split; for (const [h, d, sure] of looseDrops(job)) { join(h, { ...d, at: null }, sure ? '' : 'May be two'); c.list.splice(c.list.indexOf(d), 1); }
   for (let n = 0; n < 60; n++) { const pair = sameRuns(job)[0]; if (!pair) break; join(pair[0], pair[1]); c.list.splice(c.list.indexOf(pair[1]), 1); } return c;
 }
 // What each answer does to the list. When nobody can tell, it stays one item with a note: one mark to check on site beats a second one that is not there.
