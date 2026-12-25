@@ -57,7 +57,7 @@
 
 <main id="camera" class="screen" hidden>
   <video id="video" playsinline muted autoplay></video>
-  <div class="camTop"><b id="shotName"></b><span id="shotHint" role="status"></span></div>
+  <div class="camTop"><div><b id="shotName"></b><span id="shotHint" role="status"></span></div><button id="camLight" aria-pressed="false" hidden>Light</button></div>
   <div id="camOff" class="camOff" hidden>
     <p id="camWhy"></p>
     <label class="big" for="camFile">Use the phone's camera</label>
@@ -65,7 +65,7 @@
   <div class="camBar">
     <button id="camClose" class="plain">Close</button>
     <button id="shutter" aria-label="Take photo"></button>
-    <label class="plain" for="camFile" id="camOther">Other camera</label>
+    <label class="plain" for="camFile" id="camOther">Phone's camera</label>
   </div>
   <input id="camFile" type="file" accept="image/*" capture="environment" class="gone">
 </main>

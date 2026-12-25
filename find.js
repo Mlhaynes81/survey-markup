@@ -32,6 +32,8 @@ const HINTS = {
 };
 const names = kind => LAYERS.flatMap(l => l.types.filter(t => t.kind === kind && l.id + '.' + t.id !== 'structure.column').map(t => `  ${l.id}.${t.id}: ${t.name}${HINTS[l.id + '.' + t.id] ? ` (${HINTS[l.id + '.' + t.id]})` : ''}`)).join('\n');
 
+export const namesOf = () => `Single things:\n${names('symbol')}\nLong things:\n${names('line')}\nLarge things:\n${names('area')}`;
+
 // plan: the last picture is the building plan. words: what is printed on it around there
 export const firstPrompt = (views, said = '', plan = null) => `You are helping a fire sprinkler designer survey what is overhead in a building. You are looking at one phone photo, taken at any angle.
 

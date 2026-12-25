@@ -56,10 +56,12 @@ export class Cam {
     // With still capture the live picture only has to look good. Without it, each photo is a frame of the live picture, so ask for the biggest.
     const big = !('ImageCapture' in window), video = { facingMode: { ideal: 'environment' }, aspectRatio: { ideal: 4 / 3 }, width: { ideal: big ? 4032 : 1920 }, height: { ideal: big ? 3024 : 1440 } };
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
-    this.track = this.stream.getVideoTracks()[0]; this.stills = null;
+    this.track = this.stream.getVideoTracks()[0]; this.stills = null; this.lit = false;
     this.v.srcObject = this.stream; this.v.muted = true; this.v.playsInline = true; await this.v.play().catch(() => {});
     const zoom = this.track.getCapabilities?.().zoom; if (zoom && zoom.min <= 1 && zoom.max >= 1) await this.track.applyConstraints({ advanced: [{ zoom: 1 }] }).catch(() => {}); // the normal 1x lens
   }
+  get hasLight() { return !!this.track?.getCapabilities?.().torch; }
+  async light(on) { await this.track.applyConstraints({ advanced: [{ torch: on }] }); this.lit = on; }
   async shoot() {
     if ('ImageCapture' in window) {
       this.stills ??= new ImageCapture(this.track); let best = {};
@@ -102,6 +104,10 @@ export async function sharpness(blob) { // null when the picture is too small to
   });
   return Math.min(...scores);
 }
+
+// How bright a photo is: its middle brightness, 0 to 255. 47 photos from a real survey measured 81 to 148.
+export const DARK = 50;
+export async function brightness(blob) { const b = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = c.height = 48; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(b, 0, 0, 48, 48); b.close(); const d = g.getImageData(0, 0, 48, 48).data, y = []; for (let i = 0; i < d.length; i += 4) y.push(.299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2]); return Math.round(y.sort((a, b) => a - b)[y.length >> 1]); }
 
 // The lens length written in the photo ("35 mm equivalent"), or null
 export async function lensOf(blob) {

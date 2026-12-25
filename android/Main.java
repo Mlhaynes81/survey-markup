@@ -108,6 +108,10 @@ public class Main extends Activity {
       if (shared == null) return; Intent i = new Intent(Intent.ACTION_SEND).setType(sharedType).putExtra(Intent.EXTRA_STREAM, shared).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", shared));
       runOnUiThread(() -> startActivity(Intent.createChooser(i, null)));
     }
+    @JavascriptInterface public void shareWith(String words) { // straight to the Claude app when it takes the file, or else the phone's own list of apps
+      if (shared == null) return; Intent i = new Intent(Intent.ACTION_SEND).setType(sharedType).putExtra(Intent.EXTRA_STREAM, shared).putExtra(Intent.EXTRA_TEXT, words).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", shared));
+      runOnUiThread(() -> { try { startActivity(new Intent(i).setPackage("com.anthropic.claude")); } catch (RuntimeException e) { startActivity(Intent.createChooser(i, null)); } });
+    }
     @JavascriptInterface public void open(String url, String app) { runOnUiThread(() -> go(Uri.parse(url), app)); }
   }
 

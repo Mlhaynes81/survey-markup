@@ -160,15 +160,15 @@ function paintShape(g, prims, cx, cy, half, color) {
 
 // ---------- marks ----------
 export const symbolHalf = unit => 7.2 * unit;       // half the size of a symbol, in sheet points
-export const labelSize = unit => 8 * unit;
+export const labelSize = unit => Math.max(5.5, 8 * unit);
 
-// Short text printed beside a mark on the plan
+// Short text printed beside a mark on the plan. tag: its number in the finished PDF, where notes are in the table instead
 export function labelOf(m) {
-  const out = [], a = [m.doubt && !m.checked && typeOf(m).kind !== 'symbol' && '?', m.name, m.size].filter(Boolean).join(' ');
+  const out = [], a = [m.tag, m.doubt && !m.checked && typeOf(m).kind !== 'symbol' && '?', m.name, m.size].filter(Boolean).join(' ');
   if (a) out.push(a);
   if (m.oc) out.push(m.oc + ' OC');
   if (m.bottom) out.push('BOT ' + m.bottom);
-  if (m.note) out.push(m.note.length > 42 ? m.note.slice(0, 40) + '…' : m.note);
+  if (m.note && !m.tag) out.push(m.note.length > 42 ? m.note.slice(0, 40) + '…' : m.note);
   return out;
 }
 

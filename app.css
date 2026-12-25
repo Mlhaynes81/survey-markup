@@ -112,6 +112,8 @@ dialog.photo .quiet{background:#2b3238}
 #camera{background:#000;color:#fff;position:relative}
 #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .camTop{position:relative;padding:max(14px,env(safe-area-inset-top)) 18px 14px;display:grid;gap:2px;text-align:center;background:linear-gradient(#000c,#0000);text-shadow:0 1px 3px #000}
+.camTop>div{display:grid;gap:2px}
+#camLight{justify-self:center;margin-top:8px;min-height:44px;padding:6px 20px;font-size:16px;border-radius:99px;background:#000b;color:#fff;border:1.5px solid #fffa}#camLight[aria-pressed=true]{background:#ffd54a;border-color:#ffd54a;color:#14191d}
 .camTop b{font-size:23px}.camTop span{font-size:17px;min-height:25px}
 .camBar{position:relative;margin-top:auto;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:14px 14px max(18px,env(safe-area-inset-bottom));background:linear-gradient(#0000,#000c)}
 .camBar .plain{justify-self:start;font-size:16px;background:#000b}.camBar #camClose{background:#fff;color:#14191d;min-width:84px}.camBar #camOther{justify-self:end}

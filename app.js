@@ -3,10 +3,11 @@
 import * as store from './store.js';
 import { openPdf, sheetOf, drawSheet, sheetScale, PlanView } from './plan.js';
 import { SPOTS, INFO, drawMark, drawLabel, typeOf } from './layers.js';
-import { Cam, Aim, wrap, shrink, uprightTurn, sharpness, BLURRY, lensOf, keysOf, shotOf, nameOf, waysOf } from './camera.js';
-import { buildZip, readZip, saveFile, shareFile, canShare, inClaude, phone, canKeep, keepPhoto, copyLink, CLAUDE_PAGE } from './export.js';
+import { Cam, Aim, wrap, shrink, uprightTurn, sharpness, BLURRY, brightness, DARK, lensOf, keysOf, shotOf, nameOf, waysOf } from './camera.js';
+import { readZip, saveFile, shareFile, canShare, inClaude, phone, canKeep, keepPhoto, copyLink, CLAUDE_PAGE } from './export.js';
 import { parseFeet, showFeet } from './suggest.js';
-import { linesOf, learn, learned } from './readplan.js';
+import { linesOf, learn, learned, roomsFor } from './readplan.js';
+import { buildBook, readBook, MESSAGE } from './book.js';
 import { markup } from './markup.js';
 
 const $ = id => document.getElementById(id);
@@ -41,11 +42,11 @@ $('pick').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if
 $('openFile').onchange = async e => { // a survey exported from the phone
   const f = e.target.files[0]; e.target.value = ''; if (!f) return; notice('Opening the survey…');
   try {
-    const { data, plan, photos } = await readZip(f), id = uid(), now = Date.now(); delete data.about;
+    const pdf = /^%PDF/.test(await f.slice(0, 5).text()), { data, plan, photos } = await (pdf ? readBook(f) : readZip(f)), id = uid(), now = Date.now(); delete data.about;
     await store.putFile(id + '/plan', plan); for (const [pid, p] of photos) { await store.putFile(`${id}/p/${pid}`, p.blob); await store.putFile(`${id}/t/${pid}`, (await shrink(p.blob, 420, p.turn90 || 0, .75)).blob); }
     await store.putJob({ marks: [], spots: [], next: 1, ...data, id, hidden: [], created: data.created || now, updated: now }); store.keepStorage(); notice(''); await openJob(id);
-  } catch (err) { // any file can be picked, because some phones hide ZIP files when a page asks for them by type
-    console.error(err); notice(''); dialog(`<h2>That file did not open</h2><p><b>${esc(f.name)}</b><br>${esc(full(err) || err.say || 'The file could not be read. ' + (err.message || ''))}</p><p>Look in Downloads for the file whose name ends in <b>for Claude.zip</b>.</p><div class="row"><button class="big" data-do="again">Pick another file</button><button class="quiet" data-do="no">Close</button></div>`, { no: closeDialog, again: () => { closeDialog(); $('openFile').click(); } });
+  } catch (err) { // any file can be picked, because some phones hide files when a page asks for them by type
+    console.error(err); notice(''); dialog(`<h2>That file did not open</h2><p><b>${esc(f.name)}</b><br>${esc(full(err) || err.say || 'The file could not be read. ' + (err.message || ''))}</p><p>Look in Downloads for the file whose name ends in <b>for Claude</b>.</p><div class="row"><button class="big" data-do="again">Pick another file</button><button class="quiet" data-do="no">Close</button></div>`, { no: closeDialog, again: () => { closeDialog(); $('openFile').click(); } });
   }
 };
 
@@ -221,21 +222,23 @@ function saveDetails() {
 function exportPage(file) {
   const j = S.job, i = j.info || {}, n = Object.values(i).filter(Boolean).length, other = j.spots.filter(s => s.ceil).length;
   $('page').innerHTML = `<div class="form"><h2>${file ? 'Exported' : 'Ready to export'}</h2>${file ? `<div class="told"><b>${esc(file.name)}</b><span>Saved in Downloads. ${(file.blob.size / 1e6).toFixed(1)} MB${file.warn ? '. ' + esc(file.warn) : ''}</span></div>
-      <ol class="do"><li>Tap <b>Open Claude</b>${navigator.onLine ? '' : ' when you have a signal'}.</li><li>Tap <b>Open the file from your phone</b> and pick this file.</li></ol>
-      <a class="btn big" id="toClaude" href="${CLAUDE_PAGE}" target="_blank" rel="noopener">Open Claude</a><div class="row">${canShare(file) ? '<button class="quiet grow" id="x-share">Share the file</button>' : ''}<button class="quiet grow" id="x-other">${phone ? 'Open in Chrome' : 'Copy the link'}</button><button class="quiet grow" id="x-go">Export again</button></div>`
+      <button class="big wideBtn" id="x-send">${canShare(file) ? 'Send to Claude' : 'Open Claude'}</button><p class="fine">${canShare(file) ? `${navigator.onLine ? '' : 'You need a signal for this part. '}Pick <b>Claude</b> if your phone asks, then press send. If the message is empty, type: <b>Mark up this plan.</b>` : 'Attach the file from Downloads and paste the message, which is now copied.'} Claude looks at every photo, asks you about anything unclear, and makes the marked-up PDF.</p>
+      <div class="row">${canShare(file) ? '<button class="quiet grow" id="x-share">Share it another way</button>' : ''}<button class="quiet grow" id="x-quick">Quick markup page</button><button class="quiet grow" id="x-go">Export again</button></div>`
     : `<dl class="facts"><div><dt>Plan</dt><dd>${esc(j.name)}</dd></div><div><dt>Photos</dt><dd>${many(photosIn(j), 'photo')} from ${many(j.spots.filter(photosAt).length, 'spot')}</dd></div><div><dt>Height</dt><dd>${esc(showFeet(j.ceil))}${other ? `, different at ${many(other, 'spot')}` : ''}</dd></div><div><dt>Plan size</dt><dd class="${j.scale ? '' : 'danger'}">${j.scale ? j.read?.scale ? 'Read from the plan' : 'Set' : 'Not set'}</dd></div><div><dt>Optional</dt><dd>${n || j.notes ? [n && many(n, 'detail'), j.notes && 'notes'].filter(Boolean).join(' and ') : 'None'}</dd></div></dl>
       <button class="big wideBtn" id="x-go">Export the file</button><p class="fine">One file with the plan, the photos, where each was taken, and your details. Works without a signal.</p>`}<p id="x-said" class="fine" role="status"></p></div>`;
   const tell = t => { const p = $('x-said'); if (p) p.textContent = t; };
   $('x-go').onclick = async () => {
     const b = $('x-go'); b.disabled = true; b.textContent = 'Making the file…'; await saveNow();
-    try { const f = await buildZip(j, { get: k => store.getFile(`${j.id}/${k}`), say: tell }); await saveFile(f); j.exported = Date.now(); save(); if (S.job === j && S.step === 'export') exportPage(f); } catch (e) { console.error(e); exportPage(); tell(e.say || 'The file could not be made. ' + (e.message || '')); }
+    try { await roomsFor(j, j.spots.filter(photosAt), planLines); const f = await buildBook(j, { get: k => store.getFile(`${j.id}/${k}`), say: tell, page: await sheetPage() }); await saveFile(f); j.exported = Date.now(); save(); if (S.job === j && S.step === 'export') exportPage(f); } catch (e) { console.error(e); exportPage(); tell(e.say || 'The file could not be made. ' + (e.message || '')); }
   };
   if ($('x-share')) $('x-share').onclick = async () => { try { await shareFile(file); } catch (e) { if (e.name !== 'AbortError') tell('Sharing did not work here. The file is in Downloads.'); } };
-  if ($('x-other')) $('x-other').onclick = async () => { if (phone) phone.open(CLAUDE_PAGE, 'com.android.chrome'); else tell(await copyLink()); };
+  if ($('x-send')) $('x-send').onclick = async () => { try { if (canShare(file)) await shareFile(file, MESSAGE); else { await navigator.clipboard.writeText(MESSAGE).catch(() => {}); open('https://claude.ai/new', '_blank', 'noopener'); } } catch (e) { if (e.name !== 'AbortError') tell('That did not work here. Open Claude, attach the file from Downloads, and type: Mark up this plan.'); } };
+  if ($('x-quick')) $('x-quick').onclick = () => dialog(`<h2>Quick markup page</h2><p>This page marks up the plan by itself in a few minutes. It sees fewer photos at a time than a chat does and can't ask you questions, so expect more to check.</p><ol class="do"><li>Tap <b>Open the page</b>.</li><li>Tap <b>Open the file from your phone</b> and pick <b>${esc(file.name)}</b>.</li></ol><a class="btn big" id="toClaude" href="${CLAUDE_PAGE}" target="_blank" rel="noopener">Open the page</a><div class="row"><button class="quiet grow" data-do="other">${phone ? 'Open in Chrome' : 'Copy the link'}</button><button class="quiet grow" data-do="no">Close</button></div><p id="q-said" class="fine" role="status"></p>`, { no: closeDialog, other: async () => { if (phone) phone.open(CLAUDE_PAGE, 'com.android.chrome'); else $('q-said').textContent = await copyLink(); } });
 }
 
 // ---------- plan ----------
-const unit = () => Math.min(2, Math.max(.6, Math.max(S.job.sheet.W, S.job.sheet.H) / 2592)); // keeps symbols in proportion on small sheets
+// Keeps symbols in proportion: smaller on small sheets, and no bigger than about 2 ft across on the plan, so they do not cover each other at 1/16" scale
+const unit = () => { const u = Math.min(2, Math.max(.6, Math.max(S.job.sheet.W, S.job.sheet.H) / 2592)); return S.job.scale ? Math.max(.5, Math.min(u, S.job.scale / 7.2)) : u; };
 const RAD = Math.PI / 180;
 function drawSpot(g, s, v) {
   const [x, y] = [s.x * v.k + v.x, s.y * v.k + v.y], on = s === S.spot, small = inClaude(), r = on ? 17 : small ? Math.min(10, Math.max(6, 7 * unit() * v.k + 3)) : 14, reach = r * 2.6;
@@ -250,9 +253,9 @@ const view = new PlanView($('cv'), {
   detail: async (a, scale) => drawSheet(await sheetPage(), scale, a),
   draw(g, v) {
     if (!S.job) return;
-    if (inClaude()) { const u = unit(), rank = { area: 0, line: 1, symbol: 2 }, marks = S.job.marks.filter(m => !S.job.hidden.includes(m.layer)).sort((a, b) => rank[typeOf(a).kind] - rank[typeOf(b).kind]); for (const m of marks) drawMark(g, m, v, u, m === S.mark); for (const m of marks) drawLabel(g, m, v, u); }
-    if (S.measure) { g.save(); g.strokeStyle = SPOTS.color; g.lineWidth = 3; const P = S.measure.map(p => [p[0] * v.k + v.x, p[1] * v.k + v.y]); if (P[1]) { g.beginPath(); g.moveTo(...P[0]); g.lineTo(...P[1]); g.stroke(); } if (!v.lens) for (const p of P) { g.beginPath(); g.arc(...p, 9, 0, 7); g.fillStyle = '#fff'; g.fill(); g.stroke(); } g.restore(); return; }
-    for (const s of S.job.spots) if (s !== S.spot) drawSpot(g, s, v); if (S.spot && !v.lens) drawSpot(g, S.spot, v);
+    const marks = () => { const u = unit(), rank = { area: 0, line: 1, symbol: 2 }, marks = S.job.marks.filter(m => !S.job.hidden.includes(m.layer)).sort((a, b) => rank[typeOf(a).kind] - rank[typeOf(b).kind]); for (const m of marks) drawMark(g, m, v, u, m === S.mark); for (const m of marks) drawLabel(g, m, v, u); };
+    if (S.measure) { if (inClaude()) marks(); g.save(); g.strokeStyle = SPOTS.color; g.lineWidth = 3; const P = S.measure.map(p => [p[0] * v.k + v.x, p[1] * v.k + v.y]); if (P[1]) { g.beginPath(); g.moveTo(...P[0]); g.lineTo(...P[1]); g.stroke(); } if (!v.lens) for (const p of P) { g.beginPath(); g.arc(...p, 9, 0, 7); g.fillStyle = '#fff'; g.fill(); g.stroke(); } g.restore(); return; }
+    for (const s of S.job.spots) if (s !== S.spot) drawSpot(g, s, v); if (inClaude()) marks(); if (S.spot && !v.lens) drawSpot(g, S.spot, v); // found items go over the photo spots
   },
   grab(sx, sy, v) {
     if (!S.job) return null; const near = (p, r) => { const [a, b] = v.toScreen(...p); return Math.hypot(a - sx, b - sy) < r; };
@@ -290,11 +293,14 @@ async function openCamera(spot) {
   shoot = { spot, set: uid(), zero: null, busy: true, had: photosAt(spot) }; show('camera'); $('camOff').hidden = $('shutter').disabled = true; $('shutter').hidden = $('camOther').hidden = false;
   if (window.CloseWatcher && !phone) { shoot.back = new CloseWatcher(); shoot.back.onclose = closeCamera; } // the phone's Back button leaves the camera, not the app
   aim.start(() => {}); recall.set('open', { job: S.job.id, spot: spot.id }); step(); saveNow(); const mine = shoot;
-  try { await cam.start(); if (shoot !== mine) return cam.stop(); $('shutter').disabled = shoot.busy = false; }
+  try { await cam.start(); if (shoot !== mine) return cam.stop(); $('shutter').disabled = shoot.busy = false; showLight(); }
   catch (e) { if (shoot !== mine) return; console.warn(e); shoot.busy = false; cameraOff(e); }
   step();
 }
+const showLight = () => { $('camLight').hidden = !cam.hasLight; $('camLight').setAttribute('aria-pressed', !!cam.lit); $('camLight').textContent = cam.lit ? 'Light on' : 'Light'; };
+$('camLight').onclick = async () => { try { await cam.light(!cam.lit); } catch (e) { console.warn(e); toast('The light could not be turned on. Use the phone\'s camera instead.'); } showLight(); };
 function cameraOff(e) {
+  $('camLight').hidden = true;
   $('camWhy').textContent = e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'No camera was found here. You can still take each photo with the phone\'s own camera.'
     : phone ? 'The camera is blocked. Allow it for Survey markup in the phone\'s settings, or take each photo with the phone\'s own camera.' : 'The camera is blocked. Allow it for this page in your browser settings, or take each photo with the phone\'s own camera.';
   $('camOff').hidden = false; $('shutter').hidden = $('camOther').hidden = true;
@@ -307,7 +313,7 @@ function step() {
 $('shutter').onclick = async () => {
   if (!shoot || shoot.taking || shoot.busy) return; const a = aim.read(), mine = shoot; shoot.taking = true; $('shutter').disabled = true; step();
   try { const pic = await cam.shoot(); if (shoot === mine) { navigator.vibrate?.(60); $('video').classList.add('flash'); setTimeout(() => $('video').classList.remove('flash'), 320); await keep(pic, a); } }
-  catch (e) { console.error(e); toast(full(e) || 'That photo did not come out. Try again, or use the other camera.', 6000); }
+  catch (e) { console.error(e); toast(full(e) || 'That photo did not come out. Try again, or use the phone\'s camera.', 6000); }
   mine.taking = false; $('shutter').disabled = false; if (shoot === mine) { if (mine.leave) closeCamera(); else step(); }
 };
 $('camFile').onchange = async e => {
@@ -325,13 +331,14 @@ async function keep(pic, a) {
   await store.putFile(`${base}/p/${id}`, pic.blob); await store.putFile(`${base}/t/${id}`, small.blob); // the photo is safe before the survey points to it
   remember(); (spot.extra ??= []).push({ id, set, w: pic.w, h: pic.h, via: pic.via, type: pic.blob.type || 'image/jpeg', at: Date.now(), turn90, mm: await lensOf(pic.blob), tilt: round(a?.tilt), roll: round(a?.roll), turn: a ? round(wrap(a.heading - shoot?.zero)) : undefined }); // tilt, roll and turn are noted by the phone, not aimed by the person
   await saveNow(); keepPhotos(); const n = photosAt(spot);
-  sharpness(pic.blob).then(v => { if (v != null && v < BLURRY) toast(`Photo ${n} looks blurry. You may want another.`, 4500); }).catch(() => {}); // checked afterwards, so the next photo does not have to wait
+  const p = spot.extra.find(p => p.id === id); Promise.all([sharpness(pic.blob).catch(() => null), brightness(pic.blob).catch(() => null)]).then(([v, l]) => { // checked afterwards, so the next photo does not have to wait
+    if (l != null && p) { p.light = l; save(); } if (l != null && l < DARK) toast(`Photo ${n} is dark. ${cam.hasLight && !cam.lit ? 'Tap Light and take it again, or use' : 'Turn on the room lights, or use'} the phone's camera, which sees better in the dark.`, 6500); else if (v != null && v < BLURRY) toast(`Photo ${n} looks blurry. You may want another.`, 4500); });
   if (shoot) step(); else refresh();
 }
 function closeCamera() { shoot?.back?.destroy(); shoot = null; cam.stop(); aim.stop(); show('survey'); recall.set('open', { job: S.job.id }); refresh(); if (S.spot) reveal(S.spot); else requestAnimationFrame(() => view.resize()); }
 addEventListener('visibilitychange', async () => { // phones switch the camera off when you leave the app
   if (document.visibilityState !== 'visible' || !shoot || !$('camOff').hidden || cam.track?.readyState === 'live') return;
-  try { cam.stop(); await cam.start(); } catch (e) { cameraOff(e); }
+  try { cam.stop(); await cam.start(); showLight(); } catch (e) { cameraOff(e); }
 });
 
 // ---------- start ----------
@@ -340,7 +347,7 @@ window.goBack = () => { // the Android app's Back button. False: nothing left to
 };
 if (inClaude()) {
   $('pickLabel').hidden = true; $('openLabel').hidden = false; $('listTitle').textContent = 'Your markups';
-  $('intro').textContent = 'Open the file you exported from the phone app. Claude reads the photos and marks up the plan.'; $('foot').textContent = 'The file is in Downloads and its name ends in "for Claude.zip".';
+  $('intro').textContent = 'Open the file you exported from the phone app. Claude reads the photos and marks up the plan.'; $('foot').textContent = 'The file is in Downloads and its name ends in "for Claude".';
 } else $('foot').textContent = `${canKeep() ? 'Your photos are also saved in this phone\'s Pictures, under Survey markup. ' : ''}Nothing leaves this phone until you export it. Works without a signal.`;
 (async () => {
   const last = recall.get('open');

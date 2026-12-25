@@ -103,7 +103,49 @@ export function lock(job) {
   const n = blank.length, M = best.J.map((a, i) => [...best.J.map(b => a.reduce((s, v, k) => s + v * b[k], 0)), ...blank.map((_, j) => +(i === j))]), ok = eliminate(M), S = ok ? M.map(r => r.slice(n)) : blank.map((_, i) => blank.map((_, j) => i === j ? spread[i] ** 2 : 0));
   const s = unpack(best.q, job), used = { corner: 0, edge: 0, column: 0, mark: 0 }; for (const k of best.picks.keys()) used[obs[k].kind]++;
   const miss = best.r.slice(n), rms = miss.length ? NOISE * Math.sqrt(miss.reduce((a, b) => a + b * b, 0) / miss.length) : null;
-  return { ...s, q: best.q, S, job, used, seen: obs.length, pairs: [...best.picks].map(([n, k]) => ({ ...obs[n], to: obs[n].kind === 'column' ? known.columns[k] : obs[n].kind === 'corner' ? known.corners[k] : obs[n].kind === 'mark' ? known.marks[k].p : known.walls[k] })), rms, unsure: !!rival && rival.cost - best.cost < 7, moved: Math.hypot(best.q[0], best.q[1]), turned: best.q[2], sdCam: Math.sqrt((S[0][0] + S[1][1]) / 2), sdHead: Math.sqrt(S[2][2]), sdH: Math.sqrt(S[3][3]) };
+  return { ...s, q: best.q, S, job, keep: { obs, picks: best.picks, known }, used, seen: obs.length, pairs: [...best.picks].map(([n, k]) => ({ ...obs[n], to: obs[n].kind === 'column' ? known.columns[k] : obs[n].kind === 'corner' ? known.corners[k] : obs[n].kind === 'mark' ? known.marks[k].p : known.walls[k] })), rms, unsure: !!rival && rival.cost - best.cost < 7, moved: Math.hypot(best.q[0], best.q[1]), turned: best.q[2], sdCam: Math.sqrt((S[0][0] + S[1][1]) / 2), sdHead: Math.sqrt(S[2][2]), sdH: Math.sqrt(S[3][3]) };
+}
+
+/* Every photo and every real thing worked out together, so each spot is corrected by all the others.
+   Ls: answers from lock(). things: [{ sights: [{ L, i, uv }], p: [x, y] first guess in feet, drop, sdDrop: feet below the ceiling, at: [x, y] or null where Claude put it on the plan, sdAt }]
+   Changes the Ls in place, and gives each thing x, y, drop, give and miss: how many times the usual reading error each sight line is off. */
+export function settleAll(Ls, things) {
+  const qs = Ls.map(L => L.q.slice()), spreads = Ls.map(L => spreadOf(L.job)), T = things.map(t => [t.p[0], t.p[1], t.drop]), start = []; let nA = 0; for (const q of qs) { start.push(nA); nA += q.length; }
+  // Blocks of errors: which station and thing each depends on, and how to work it out
+  const blocks = []; Ls.forEach((L, a) => {
+    qs[a].forEach((_, i) => blocks.push({ a, own: [i], f: q => [q[i] / spreads[a][i]] }));
+    for (const [n, k] of L.keep.picks) { const o = L.keep.obs[n]; if (o.kind === 'mark') continue; const own = [0, 1, 2, 3, 4, 5, ...[0, 1, 2].map(j => P0 + 3 * o.i + j)]; blocks.push({ a, own, f: q => (missOf(o, k, unpack(q, L.job), L.keep.known) || [90, 90]).map(soft) }); }
+  });
+  things.forEach((t, c) => {
+    blocks.push({ c, f: (_, p) => [(p[2] - t.drop) / t.sdDrop] }); if (t.at) blocks.push({ c, f: (_, p) => [0, 1].map(i => { const r = (p[i] - t.at[i]) / t.sdAt; return Math.abs(r) < 2 ? r : Math.sign(r) * Math.sqrt(4 * Math.abs(r) - 4); }) }); else blocks.push({ c, f: (_, p) => [(p[0] - t.p[0]) / 60, (p[1] - t.p[1]) / 60] });
+    for (const s of t.sights) { const a = Ls.indexOf(s.L), own = [0, 1, 2, 3, 4, ...[0, 1, 2].map(j => P0 + 3 * s.i + j)], b = { a, c, own, f: (q, p) => { const u = unpack(q, s.L.job), V = u.views[s.i], m = project(V, [p[0] - u.cam[0], p[1] - u.cam[1], u.H - p[2]]); if (!m) return [6, 6]; const A = scaled(m, V), B = scaled(s.uv, V); return [soft(A[0] - B[0]), soft(A[1] - B[1])]; } }; s.block = b; blocks.push(b); }
+  });
+  const cost = (q, p) => blocks.reduce((sum, b) => sum + b.f(q[b.a], p[b.c]).reduce((s, v) => s + v * v, 0), 0), M3 = m => { const [a, b, c, d, e, f, g, h, i] = m, D = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) || 1e-12; return [(e * i - f * h) / D, (c * h - b * i) / D, (b * f - c * e) / D, (f * g - d * i) / D, (a * i - c * g) / D, (c * d - a * f) / D, (d * h - e * g) / D, (b * g - a * h) / D, (a * e - b * d) / D]; };
+  // The things only depend on the stations, so they are taken out first and the rest is a much smaller sum
+  const build = lam => {
+    const A = Array.from({ length: nA }, () => new Float64Array(nA)), ga = new Float64Array(nA), C = things.map(() => new Float64Array(9)), gc = things.map(() => new Float64Array(3)), B = things.map(() => new Map());
+    for (const b of blocks) {
+      const q = qs[b.a], p = T[b.c], r = b.f(q, p), Ja = (b.own || []).map(i => { const h = spreads[b.a][i] * 1e-4, was = q[i]; q[i] += h; const v = b.f(q, p); q[i] = was; return v.map((x, k) => (x - r[k]) / h); }), Jc = p ? [0, 1, 2].map(i => { const was = p[i]; p[i] += 1e-3; const v = b.f(q, p); p[i] = was; return v.map((x, k) => (x - r[k]) / 1e-3); }) : [];
+      const dot2 = (u, v) => { let s = 0; for (let k = 0; k < u.length; k++) s += u[k] * v[k]; return s; };
+      (b.own || []).forEach((i, m) => { const I = start[b.a] + i; ga[I] += dot2(Ja[m], r); b.own.forEach((j, n) => { A[I][start[b.a] + j] += dot2(Ja[m], Ja[n]); }); if (p) { let row = B[b.c].get(I); if (!row) B[b.c].set(I, row = [0, 0, 0]); for (let d = 0; d < 3; d++) row[d] += dot2(Ja[m], Jc[d]); } });
+      if (p) for (let d = 0; d < 3; d++) { gc[b.c][d] += dot2(Jc[d], r); for (let e = 0; e < 3; e++) C[b.c][3 * d + e] += dot2(Jc[d], Jc[e]); }
+    }
+    for (let i = 0; i < nA; i++) A[i][i] *= 1 + lam; const inv = C.map(c => { const m = [...c]; for (const d of [0, 4, 8]) m[d] = m[d] * (1 + lam) + 1e-9; return M3(m); }), rhs = ga.map(v => -v);
+    B.forEach((rows, c) => { const K = inv[c], list = [...rows]; for (const [i, u] of list) { const w = [0, 1, 2].map(d => u[0] * K[d] + u[1] * K[3 + d] + u[2] * K[6 + d]); rhs[i] += w[0] * gc[c][0] + w[1] * gc[c][1] + w[2] * gc[c][2]; for (const [j, v] of list) A[i][j] -= w[0] * v[0] + w[1] * v[1] + w[2] * v[2]; } });
+    return { A, rhs, inv, B, gc };
+  };
+  let best = cost(qs, T), lam = 1e-2; for (let it = 0; it < 40; it++) {
+    const { A, rhs, inv, B, gc } = build(lam), M = A.map((r, i) => [...r, rhs[i]]); if (!eliminate(M)) break; const da = M.map(r => r[nA]);
+    const q2 = qs.map((q, a) => q.map((v, i) => v + da[start[a] + i])), T2 = T.map((p, c) => { const g = gc[c].map(v => -v); for (const [i, u] of B[c]) for (let d = 0; d < 3; d++) g[d] -= u[d] * da[i]; return p.map((v, d) => v + inv[c][3 * d] * g[0] + inv[c][3 * d + 1] * g[1] + inv[c][3 * d + 2] * g[2]); }), now = cost(q2, T2);
+    if (now < best) { const done = best - now < 1e-5 * best; q2.forEach((q, a) => { qs[a].splice(0, q.length, ...q); }); T2.forEach((p, c) => { T[c].splice(0, 3, ...p); }); best = now; lam = Math.max(lam / 5, 1e-7); if (done) break; } else { lam *= 6; if (lam > 1e7) break; }
+  }
+  const { A, inv, B } = build(0), M = A.map((r, i) => [...r, ...r.map((_, j) => +(i === j))]), ok = eliminate(M), S = ok ? M.map(r => r.slice(nA)) : null;
+  Ls.forEach((L, a) => { const u = unpack(qs[a], L.job); Object.assign(L, u, { q: qs[a], moved: Math.hypot(qs[a][0], qs[a][1]), turned: qs[a][2] }); if (S) { L.S = qs[a].map((_, i) => qs[a].map((_, j) => S[start[a] + i][start[a] + j])); L.sdCam = Math.sqrt((L.S[0][0] + L.S[1][1]) / 2); L.sdHead = Math.sqrt(L.S[2][2]); L.sdH = Math.sqrt(L.S[3][3]); } });
+  things.forEach((t, c) => {
+    let v = 9; if (S) { const K = inv[c], G = [0, 1].map(d => [...B[c]].map(([i, u]) => [i, K[3 * d] * u[0] + K[3 * d + 1] * u[1] + K[3 * d + 2] * u[2]])); v = K[0] + K[4]; for (const g of G) for (const [i, x] of g) for (const [j, y] of g) v += x * S[i][j] * y; }
+    [t.x, t.y] = T[c]; t.low = T[c][2]; t.give = Math.sqrt(Math.max(v, .01)); t.miss = t.sights.map(s => Math.hypot(...s.block.f(qs[s.block.a], T[c]).map(r => Math.abs(r) < 2 ? r : (r * r + 4) / 4)));
+  });
+  return best;
 }
 
 // Follow a photo point until it meets the first surface: a wall of the room, or the ceiling
