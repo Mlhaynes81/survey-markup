@@ -58,10 +58,11 @@ export function markup(A) { // A: what this file needs from app.js
   // Puts everything found on the plan. Items a person has checked or moved stay as they are.
   function place() {
     const j = S.job; j.decided ??= {}; for (const m of j.marks) if (m.keys && !m.checked) for (const k of m.keys) delete j.decided[k]; j.marks = j.marks.filter(m => !m.keys && !m.of || m.checked); j.marks = j.marks.filter(m => !m.of || j.marks.some(o => o.id === m.of)); stale = true;
+    j.tops = solve().tops || []; // the walls known to reach the ceiling, for saying where things are
     for (const o of solve().list) {
       const t = layerOf(o.layer).types.find(t => t.id === o.type), up = o.high && o.high > 1 ? `About ${showFeet(o.high)} above floor` : '', note = [o.reads && `Reads "${o.reads}"`, up, o.note].filter(Boolean).join('. '), v = filled(j.info, o.layer, o.type), size = o.layer === 'sprinkler' && sizeIn(o.reads), doubt = o.doubt || (o.sure < 60 ? 'It is hard to make out in the photo.' : o.alone ? 'It hangs below the ceiling and was seen from one spot, so its place is rough.' : '');
       const m = { id: A.uid(), layer: o.layer, type: o.type, pts: o.pts.map(p => [...p]), ...t.start, ...v, ...(Object.keys(v).length && { auto: Object.keys(v) }), keys: o.keys, seen: o.seen, give: Math.round(o.give * 10) / 10, from: { where: where(o.seen), give: Math.round(o.give * 10) / 10 } };
-      if (size && t.fields.includes('size')) { if (m.size && sizeIn(m.size) !== size) m.clash = m.size; m.size = size; m.auto = (m.auto || []).filter(k => k !== 'size'); m.sizeRead = true; } if (o.serves?.length) m.serves = o.serves; if (o.dashed) m.inferred = true;
+      if (size && t.fields.includes('size')) { if (m.size && sizeIn(m.size) !== size) m.clash = m.size; m.size = size; m.auto = (m.auto || []).filter(k => k !== 'size'); m.sizeRead = true; } if (o.serves?.length) m.serves = o.serves; if (o.dashed) m.inferred = true; if (o.over) m.over = true;
       if (o.layer === 'alarm' && o.type === 'horn') m.mount = o.wall ? 'W' : 'C'; if (note) m.note = note; if (doubt) { m.doubt = doubt; if (t.kind !== 'symbol') m.inferred = true; } j.marks.push(m); for (const k of o.keys) j.decided[k] = 'added'; for (const p of o.more || []) j.marks.push({ id: A.uid(), of: m.id, layer: o.layer, type: o.type, pts: p.pts.map(q => [...q]), ...(!p.solid && { inferred: true }), ...(p.arm && { arm: true }) }); // the rest of the same run: parts nobody saw, and arms to sprinklers beside it
     }
     stale = true;

@@ -61,7 +61,7 @@ export function scaleOf({ segs, texts }) {
 
 // ---------- the room around a spot ----------
 // As-builts draw walls as two or more parallel lines a few inches apart, often in light gray, with gaps at the doors.
-const WALL = [.2, .98], DOOR = 4.3, FAR = 160; // feet
+const WALL = [.2, .98], DOOR = 4.3, WIDE = 6.6, FAR = 160, GAP = 2; // feet. WIDE: a pair of doors
 function wallLines(segs, per, A, P) { // A 0: walls that run up and down the sheet, 1: across
   const O = 1 - A, by = new Map(), reach = FAR * per; for (const s of segs) {
     if (s[4] > .92 && !s[5] || Math.abs(s[A] - s[A + 2]) > .3 || Math.abs(s[A] - P[A]) > reach) continue; const a = Math.min(s[O], s[O + 2]), b = Math.max(s[O], s[O + 2]); if (b - a < .25 * per || b < P[O] - reach || a > P[O] + reach) continue;
@@ -90,6 +90,46 @@ export function roomAt({ segs, texts }, per, x, y) {
     for (const [t, ct] of tops) for (const [b, cb] of ends) { const h = (b.v - t.v) / per; if (h < 4.5) continue; const low = Math.min(ct, cb, cover(l, t.v, b.v), cover(r, t.v, b.v)); if (low < .62 || Math.max(w / h, h / w) > 6) continue; const box = { x0: l.v, x1: r.v, y0: t.v, y1: b.v }, match = +printed(box, true, w) + +printed(box, false, h), score = (match === 2 ? 3 : match * .6) + low * 1.6 - Math.log(w * h) * .5; if (!best || score > best.score) best = { ...box, score, w, h, low, match }; }
   }
   return best && { x0: best.x0, x1: best.x1, y0: best.y0, y1: best.y1, w: best.w, h: best.h, low: best.low, sure: best.match === 2 };
+}
+
+// ---------- every wall around some spots ----------
+// The outline of a room is not enough. A sprinkler is measured from the wall beside it, and that is often a partition or a short stub inside the room.
+// A wall is two lines a wall's thickness apart. Pipe or a ceiling grid drawn beside a wall can look the same, so a pair that is closed counts before one that is not:
+// a line crosses from face to face at an end, a door or a window, or both faces turn the same corner, one a wall's thickness before the other.
+// A face is the side of a wall with room to stand in front of it: not the inside of a wall made of two, or of a gap between two walls. Faces are joined over doors, because the wall over a door still meets the ceiling.
+// box: { x0, y0, x1, y1 }. Returns { faces: [[k, v, a, b, open]], corners: [[x, y, side a, side b, inner]] } in sheet points.
+// k 0: a wall that runs up and down the sheet at x = v, from y = a to b. k 1: one that runs across at y = v, from x = a to b. open: the side the room is on, -1 left or up, 1 right or down.
+// A corner has the open sides of its two walls, left or right first, then up or down. inner 1: it is seen from between the two. 0: it is the end of a wall.
+const joined = (bits, gap) => { const u = []; for (const b of [...bits].sort((a, b) => a[0] - b[0])) { const e = u.at(-1); if (e && b[0] <= e[1] + gap) e[1] = Math.max(e[1], b[1]); else u.push([...b]); } return u; };
+const without = (A, B) => B.reduce((l, [p, q]) => l.flatMap(([a, b]) => q <= a || p >= b ? [[a, b]] : [[a, p], [q, b]].filter(([c, d]) => d > c)), A), size = l => l.reduce((s, [a, b]) => s + b - a, 0);
+export function wallsIn({ segs }, per, box) {
+  const lo = [box.x0, box.y0], hi = [box.x1, box.y1], tidy = v => Math.round(v * 100) / 100, near = .12 * per, lines = [0, 1].map(A => {
+    const O = 1 - A, by = new Map(); for (const s of segs) { if (s[4] > .92 && !s[5] || Math.abs(s[A] - s[A + 2]) > .3) continue; const v = s[A], a = Math.min(s[O], s[O + 2]), b = Math.max(s[O], s[O + 2]); if (v < lo[A] || v > hi[A] || b < lo[O] || a > hi[O] || b - a < .15 * per) continue; const k = Math.round(v * 3), l = by.get(k); if (l) l.raw.push([a, b]); else by.set(k, { v, raw: [[a, b]] }); }
+    return [...by.values()].map(l => ({ ...l, bits: joined(l.raw, .15 * per) })).sort((p, q) => p.v - q.v);
+  });
+  // Quick ways to find the lines at a place, and the pieces that start at a place
+  const shelf = list => { const m = new Map(); for (const [v, o] of list) { const k = Math.round(v / near), l = m.get(k); if (l) l.push([v, o]); else m.set(k, [[v, o]]); } return v => { const k = Math.round(v / near); return [k - 1, k, k + 1].flatMap(i => m.get(i) || []).filter(([u]) => Math.abs(u - v) < near).map(([, o]) => o); }; };
+  const linesAt = lines.map(all => shelf(all.map(l => [l.v, l]))), startAt = lines.map(all => shelf(all.flatMap(l => l.raw.map(([a, b]) => [a, [b, l.v]]))));
+  const faces = lines.flatMap((all, A) => {
+    const pairs = []; for (const [i, l] of all.entries()) for (let j = i + 1; all[j] && all[j].v - l.v <= WALL[1] * per; j++) {
+      const m = all[j]; if (m.v - l.v < WALL[0] * per) continue; const both = []; for (const [a, b] of l.bits) for (const [c, d] of m.bits) { const p = Math.max(a, c), q = Math.min(b, d); if (q - p > .4 * per) both.push([p, q]); } if (!both.length) continue;
+      const caps = startAt[1 - A](l.v).filter(([b]) => Math.abs(b - m.v) < near).map(([, v]) => v), stops = (o, v, i) => o.bits.filter(b => b[0] <= v + near && b[1] >= v - near).flatMap(b => [1, -1].filter(way => linesAt[1 - A](b[i]).some(c => c.bits.some(([p, q]) => way > 0 ? Math.abs(p - o.v) < near && q - p > per : Math.abs(q - o.v) < near && q - p > per))).map(way => [b[i], way])); // where this line stops because another one goes off to a side, for a foot or more
+      const turns = (v, i) => stops(l, v, i).some(([a, w]) => stops(m, v, i).some(([b, z]) => w === z && Math.abs(a - b) > WALL[0] * per * .8 && Math.abs(a - b) < WALL[1] * per && Math.min(Math.abs(a - v), Math.abs(b - v)) < near));
+      for (const run of joined(both, WIDE * per)) pairs.push({ l, m, on: both.filter(([p, q]) => p >= run[0] && q <= run[1]), closed: caps.some(v => v > run[0] - .3 * per && v < run[1] + .3 * per) || turns(run[0], 0) || turns(run[1], 1) });
+    }
+    const low = new Map(all.map(l => [l, []])), high = new Map(all.map(l => [l, []])); for (const p of pairs) { low.get(p.l).push(p); high.get(p.m).push(p); } const of = l => [...low.get(l), ...high.get(l)];
+    for (const p of pairs) if (!p.closed) p.on = without(p.on, [...of(p.l), ...of(p.m)].filter(o => o.closed).flatMap(o => o.on)).filter(([a, b]) => b - a > .4 * per);
+    const out = all.flatMap((l, i) => [1, -1].flatMap(open => {
+      const back = (open > 0 ? high : low).get(l).flatMap(p => p.on), front = []; if (!back.length) return []; for (let j = i; all[j] && Math.abs(all[j].v - l.v) < GAP * per; j += open) for (const p of (open > 0 ? low : high).get(all[j])) if (p.closed || Math.abs(all[j].v - l.v) <= WALL[1] * per) front.push(...p.on);
+      const free = without(joined(back, .15 * per), front).filter(([a, b]) => b - a > .4 * per); return joined(free, WIDE * per).filter(([a, b]) => { const own = free.filter(([p, q]) => p >= a && q <= b); return Math.max(...own.map(([p, q]) => q - p)) > 1.2 * per && size(own) > .35 * (b - a); }).map(([a, b]) => ({ k: A, v: l.v, a, b, open }));
+    }));
+    return out.filter(f => !out.some(o => o !== f && o.open === f.open && Math.abs(o.v - f.v) < .2 * per && Math.min(o.b, f.b) - Math.max(o.a, f.a) > .6 * (f.b - f.a) && (o.b - o.a > f.b - f.a || o.b - o.a === f.b - f.a && (o.v - f.v) * f.open > 0))); // the same face drawn twice
+  });
+  // Inside corners: two faces that look at each other's side and come together, or stop within a few inches of it. Outside corners: a face that stops at a line across the end of its wall.
+  const corners = [], add = c => { if (!corners.some(o => Math.hypot(o[0] - c[0], o[1] - c[1]) < .15 * per && o[2] === c[2] && o[3] === c[3])) corners.push(c); }, meets = (f, v, open) => (open > 0 ? f.b - v : v - f.a) > .5 * per && (open > 0 ? f.a - v : v - f.b) < .6 * per; // the face runs on the open side of a wall at v, and starts close to it
+  for (const f of faces) if (!f.k) for (const g of faces) if (g.k && meets(g, f.v, f.open) && meets(f, g.v, g.open)) add([f.v, g.v, f.open, g.open, 1]);
+  const tips = []; for (const f of faces) for (const [end, away] of [[f.a, -1], [f.b, 1]]) for (const l of linesAt[1 - f.k](end)) { const hit = l.bits.find(([a, b]) => a - near < f.v && b + near > f.v); if (!hit || (f.open > 0 ? hit[1] - f.v : f.v - hit[0]) > .5 * per || (f.open > 0 ? f.v - hit[0] : hit[1] - f.v) < WALL[0] * per * .8) continue; add(f.k ? [l.v, f.v, away, f.open, 0] : [f.v, l.v, f.open, away, 0]); if (hit[1] - hit[0] < 1.2 * per && !tips.some(o => o.k !== f.k && o.open === away && Math.abs(o.v - l.v) < near && Math.min(o.b, hit[1]) > Math.max(o.a, hit[0]))) tips.push({ k: 1 - f.k, v: l.v, a: hit[0], b: hit[1], open: away }); } // the end of a wall is a small face of its own
+  return { faces: [...faces, ...tips].map(f => [f.k, tidy(f.v), tidy(f.a), tidy(f.b), f.open]), corners: corners.map(c => c.map(tidy)) };
 }
 
 // ---------- columns: where the lettered and numbered grid lines cross ----------
@@ -123,4 +163,7 @@ export function learned(job) { // the same, in words
 export async function roomsFor(job, spots, lines) {
   if (!job.scale) return; let L; try { L = await lines(); } catch { return; } job.rooms ??= [];
   for (const s of spots) { if (job.rooms.some(r => s.x > r.x0 && s.x < r.x1 && s.y > r.y0 && s.y < r.y1)) continue; const r = roomAt(L, job.scale, s.x, s.y); if (r) job.rooms.push({ id: 'r' + s.id, x0: r.x0, x1: r.x1, y0: r.y0, y1: r.y1, auto: true, ...(!r.sure && { guess: true }) }); }
+  // Every wall within sight of a spot, partitions too
+  const pad = 45 * job.scale, X = spots.map(s => s.x), Y = spots.map(s => s.y), close = (x0, y0, x1, y1) => spots.some(s => Math.hypot(Math.max(x0 - s.x, 0, s.x - x1), Math.max(y0 - s.y, 0, s.y - y1)) < pad); if (!spots.length) return;
+  const W = wallsIn(L, job.scale, { x0: Math.min(...X) - pad, y0: Math.min(...Y) - pad, x1: Math.max(...X) + pad, y1: Math.max(...Y) + pad }); job.walls = { faces: W.faces.filter(([k, v, a, b]) => k ? close(a, v, b, v) : close(v, a, v, b)), corners: W.corners.filter(([x, y]) => close(x, y, x, y)) };
 }

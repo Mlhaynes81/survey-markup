@@ -52,8 +52,8 @@ Reply with only one JSON object with these keys, in this order:
 ${plan ? '"faces": which way the middle of the photo points, in degrees on the plan. Work it out from doors, windows, corners and the shape of the room. null if you cannot tell\n"faces_sure": 0 to 100\n' : ''}"items": single things. Each {"what", "picture", "at": [x, y], "wide": about how many pixels wide it is in that picture, "on": "ceiling" | "wall" | "hanging", "sure": 0 to 100, "why": a few words on what you can actually see, and its condition when that matters: rusty, painted, damaged, missing its trim ring}
 "runs": long things. Each {"what", "picture", "points": [[x, y], ...] along its middle, from one visible end to the other with a point at each bend, "sure", "why", "reads": any size or text you can read on it, else ""}
 "areas": big things with a shape. Each {"what", "picture", "corners": four [x, y] around its underside, "sure", "why"}
-"room_corners": each place where two walls meet the ceiling. Each {"picture", "at": [x, y]}
-"wall_tops": each straight line where a wall meets the ceiling. Each {"picture", "from": [x, y], "to": [x, y]}, the two ends you can see
+"room_corners": each place where two walls meet the ceiling, and each end of a wall that stops in the room. Each {"picture", "at": [x, y]}
+"wall_tops": each straight line where a wall meets the ceiling, partitions and short walls too. Each {"picture", "from": [x, y], "to": [x, y]}, the two ends you can see. Put both points exactly on that line, because the app measures from it how far things are from the wall. Leave out hoods, shelves, and walls that stop below the ceiling
 "columns": building columns that hold up the roof or floor above. Each {"picture", "top": [x, y] where the column meets the beam or ceiling, or null if hidden, "low": [x, y] on the middle of the column as low as you can see}. Leave out posts that only hold shelves, signs, lights or refrigerated cases.
 
 Use only these names for "what".

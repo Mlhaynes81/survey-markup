@@ -20,11 +20,18 @@ export function labelSpots(marks, unit, sizeOf) {
     else if (typeOf(m).kind === 'line') { const p = m.pts, i = p.slice(1).reduce((b, q, n) => Math.hypot(q[0] - p[n][0], q[1] - p[n][1]) > Math.hypot(p[b + 1][0] - p[b][0], p[b + 1][1] - p[b][1]) ? n : b, 0), [a, b] = [p[i], p[i + 1]], flat = Math.abs(b[0] - a[0]) > Math.abs(b[1] - a[1]), g = typeOf(m).w / 2 * unit + 2; at = clear([.5, .35, .65, .2, .8, .08, .92].flatMap(f => { const x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f; return flat ? [[x - w / 2, y - g - t / 2], [x - w / 2, y + g + t / 2]] : [[x + g, y], [x - g - w, y]]; }), w, t); } out.set(m, at); taken.push([at[0], at[1] - t / 2, at[0] + w, at[1] + t / 2]); }
   return out;
 }
-// Where something is, in words: distances from two walls of its room, or from the nearest photo spot
+// The nearest wall each way from a place: a side of its room, or a partition or short wall that the photos showed. [across, up and down], each { d: feet, name } or null
+function beside(job, x, y, r) {
+  const ft = job.scale, all = [[], []]; if (r) { all[0].push({ d: x - r.x0, name: 'left wall' }, { d: r.x1 - x, name: 'right wall' }); all[1].push({ d: y - r.y0, name: 'top wall' }, { d: r.y1 - y, name: 'bottom wall' }); }
+  for (const [k, v, a, b, open] of job.tops || []) { const along = k ? x : y, d = ((k ? y : x) - v) * open; if (along < a - .3 * ft || along > b + .3 * ft || d < -.1 * ft) continue; const outer = r && Math.abs(v - (k ? open > 0 ? r.y0 : r.y1 : open > 0 ? r.x0 : r.x1)) < .8 * ft; all[k].push({ d, name: outer ? all[k][open > 0 ? 0 : 1].name : k ? open > 0 ? 'the wall above it' : 'the wall below it' : open > 0 ? 'the wall to its left' : 'the wall to its right' }); }
+  return all.map(l => l.length ? l.map(o => ({ ...o, d: o.d / ft })).sort((p, q) => p.d - q.d || p.name.length - q.name.length)[0] : null);
+}
+// Where something is, in words: distances from the walls beside it, or from the nearest photo spot. What was seen only above a ceiling (over) is told from the sides of the room, because the walls below do not reach it.
 export function placeWords(job, m) {
   if (!job.scale) return ''; const ft = job.scale, [x, y] = mid(m), r = roomOf(job, { x, y }), t = typeOf(m), n = v => Math.max(0, v).toFixed(1) + ' ft', all = [m, ...job.marks.filter(o => o.of === m.id && !o.arm)].flatMap(o => o.pts), chord = q => all.reduce((s, a) => { const d = Math.hypot(a[0] - q[0], a[1] - q[1]); return d > s[0] ? [d, a] : s; }, [-1, q])[1], end = chord(m.pts[0]), p = t.kind === 'line' ? [chord(end), end] : m.pts, dx = Math.abs(p.at(-1)[0] - p[0][0]) / ft, dy = Math.abs(p.at(-1)[1] - p[0][1]) / ft;
   const side = !r ? null : [x - r.x0 < r.x1 - x ? `${n((x - r.x0) / ft)} from left wall` : `${n((r.x1 - x) / ft)} from right wall`, y - r.y0 < r.y1 - y ? `${n((y - r.y0) / ft)} from top wall` : `${n((r.y1 - y) / ft)} from bottom wall`];
-  const near = () => { const s = job.spots.map(s => [Math.hypot(s.x - x, s.y - y), s]).sort((a, b) => a[0] - b[0])[0]?.[1]; if (!s) return []; const a = (x - s.x) / ft, b = (y - s.y) / ft; return [`${n(Math.abs(a))} ${a < 0 ? 'left' : 'right'}`, `${n(Math.abs(b))} ${b < 0 ? 'up' : 'down'} from photo spot ${s.n}`]; }, at = side || near();
+  const by = t.kind === 'symbol' && !m.over && beside(job, x, y, r), on = by && (m.mount === 'W' || ['pull', 'panel'].includes(m.type)) && by.filter(o => o && o.d < .6).sort((a, b) => a.d - b.d)[0], tell = by && by.some(Boolean) && [on && (on.name.startsWith('the') ? 'On the wall' : 'On the ' + on.name), ...by.filter(o => o && o !== on).map(o => `${n(o.d)} from ${o.name}`)].filter(Boolean);
+  const near = () => { const s = job.spots.map(s => [Math.hypot(s.x - x, s.y - y), s]).sort((a, b) => a[0] - b[0])[0]?.[1]; if (!s) return []; const a = (x - s.x) / ft, b = (y - s.y) / ft; return [`${n(Math.abs(a))} ${a < 0 ? 'left' : 'right'}`, `${n(Math.abs(b))} ${b < 0 ? 'up' : 'down'} from photo spot ${s.n}`]; }, at = tell || side || near();
   if (t.kind === 'line') { const long = `${Math.hypot(dx, dy).toFixed(0)} ft`; return dx > 3 * dy ? `Runs left to right, ${long}. ${side ? side[1] : at.join(', ')}` : dy > 3 * dx ? `Runs top to bottom, ${long}. ${side ? side[0] : at.join(', ')}` : `Runs at an angle, ${long}. Middle ${at.join(', ')}`; }
   return (t.kind === 'area' ? `About ${dx.toFixed(0)} x ${dy.toFixed(0)} ft. Middle ` : '') + at.join(', ');
 }
@@ -72,7 +79,7 @@ export async function detailPages({ doc, job, marks, spots, ids, bold, plain, fo
   const COL = { w: 560 }, next = () => { if (++c >= cols.length) { head(false); cols = [36, 628]; c = 0; y = H - 66; } else y = H - 66; }, room = h => { if (y - h < 34) next(); };
   head(true); cols = [628]; c = 0; y = H - 40; if (groups.length) await planAt(p, groups[0], 36, H - 72, 568, H - 130);
   const X = () => cols[c], title = (t, hex) => { room(44); y -= 14; p.drawText(t.toUpperCase(), { x: X(), y, size: 10.5, font: bold, color: hex ? tone(hex) : ink }); y -= 4; p.drawRectangle({ x: X(), y, width: COL.w, height: .9, color: hex ? tone(hex) : ink }); y -= 3; };
-  const cells = [[0, 34], [36, 218], [260, 124], [390, 170]]; // number, place, photos, notes
+  const cells = [[0, 34], [36, 232], [274, 122], [400, 160]]; // number, place, photos, notes
   for (const l of LAYERS.filter(l => marks.some(m => m.layer === l.id))) {
     title(l.name, l.color); for (const t of l.types) {
       const mine = marks.filter(m => m.layer === l.id && m.type === t.id && !m.of).sort((a, b) => ids.get(a).localeCompare(ids.get(b), undefined, { numeric: true })); if (!mine.length) continue; room(34); y -= 13;
